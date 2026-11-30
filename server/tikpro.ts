@@ -11,7 +11,7 @@ interface CacheEntry {
 
 let cachedMirrorData: CacheEntry | null = null;
 let tikproInFlight: Promise<any> | null = null;
-const CACHE_TTL_MS = SERVER_CACHE_MAX_TTL_MS; // Aligned to :00/:15/:30/:45 wall-clock slot
+const CACHE_TTL_MS = SERVER_CACHE_MAX_TTL_MS; // Aligned to :05/:15/:25/:35/:45/:55 wall-clock slot
 
 const TOKEN_TTL_MS = 3_000_000; // 50 minutes (Firebase tokens valid 60m)
 const firebaseTokenCache = new Map<string, { idToken: string; expiresAt: number }>();
