@@ -255,7 +255,7 @@ interface CacheEntry {
 
 let paIkppCache: CacheEntry | null = null;
 let paIkppInFlight: Promise<CacheEntry> | null = null;
-const CACHE_TTL_MS = SERVER_CACHE_MAX_TTL_MS; // Aligned to :00/:15/:30/:45 wall-clock slot
+const CACHE_TTL_MS = SERVER_CACHE_MAX_TTL_MS; // Aligned to :05/:15/:25/:35/:45/:55 wall-clock slot
 
 async function fetchPaIkppSpreadsheet(): Promise<CacheEntry> {
   const exportUrl = `https://docs.google.com/spreadsheets/d/${PA_IKPP_SPREADSHEET_ID}/export?format=csv&gid=${PA_IKPP_GID}`;

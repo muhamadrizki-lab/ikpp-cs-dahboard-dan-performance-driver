@@ -23,13 +23,6 @@ import {
   loginUpstreamAccount,
   verifyUpstreamMfa
 } from "./server/assetGps.ts";
-import {
-  claimInitialAdmin,
-  getPortalAuthStatus,
-  getPortalSession,
-  loginPortalUser,
-  managePortalUserPassword
-} from "./server/portalAuth.ts";
 
 const SPREADSHEET_ID = "1pavvP7EtzMvHiIhCP5X_aoTVP5nLkV03Vw_IV0iQkxU";
 const GID = "1444994189";
@@ -1612,30 +1605,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
     }
   });
 
-  app.get("/api/auth/status", (_req, res) => {
-    const result = getPortalAuthStatus();
-    return sendJsonResponse(res, result.statusCode, result.payload, 0);
-  });
 
-  app.post("/api/auth/claim-admin", (req, res) => {
-    const result = claimInitialAdmin(req.body || {});
-    return sendJsonResponse(res, result.statusCode, result.payload, 0);
-  });
-
-  app.post("/api/auth/login", (req, res) => {
-    const result = loginPortalUser(req.body || {});
-    return sendJsonResponse(res, result.statusCode, result.payload, 0);
-  });
-
-  app.get("/api/auth/session", (req, res) => {
-    const result = getPortalSession(req);
-    return sendJsonResponse(res, result.statusCode, result.payload, 0);
-  });
-
-  app.post("/api/auth/manage-user", (req, res) => {
-    const result = managePortalUserPassword(req, req.body || {});
-    return sendJsonResponse(res, result.statusCode, result.payload, 0);
-  });
 
   // Google Search Console Site Verification route
   app.get(["/googleaf84f6e2d0d1ea6b.html", "/googleaf84f6e2d0d1ea6b"], (req, res) => {

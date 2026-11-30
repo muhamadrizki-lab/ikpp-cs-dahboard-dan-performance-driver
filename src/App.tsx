@@ -16,23 +16,61 @@ import ModuleSelectionPage from "./pages/ModuleSelectionPage";
 import { UserAccount } from "./types";
 import { getUsers, isDigitalSolutionUser, isCsUser, isAuthorizedDashboardUser } from "./lib/userStore";
 
-const LEGACY_SESSION_USER_KEY = "pancaran_logged_in_user_v1";
+const SESSION_USER_KEY = "pancaran_logged_in_user_v1";
 const SESSION_TAB_KEY = "pancaran_active_tab_v1";
 const SESSION_MODULE_KEY = "pancaran_selected_module_v1";
 
 export { isDigitalSolutionUser, isCsUser, isAuthorizedDashboardUser };
 
 export default function App() {
-  // Current Logged In User Account & Bearer token (held strictly in React memory)
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [sessionSecretConfigured, setSessionSecretConfigured] = useState<boolean>(false);
+  // Current Logged In User Account (persisted in localStorage)
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const savedUser = localStorage.getItem(SESSION_USER_KEY);
+      if (savedUser) {
+        return JSON.parse(savedUser);
+      }
+    } catch (e) {
+      console.error("Failed to load saved user session:", e);
+    }
+    return null;
+  });
 
   // Selected Dashboard Module ('ikpp' | 'hse' | null)
-  const [selectedModule, setSelectedModule] = useState<"ikpp" | "hse" | null>("ikpp");
+  const [selectedModule, setSelectedModule] = useState<"ikpp" | "hse" | null>(() => {
+    if (typeof window === "undefined") return null;
+    const savedUser = localStorage.getItem(SESSION_USER_KEY);
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        if (isCsUser(parsed)) return "ikpp";
+      } catch {}
+    }
+    return (localStorage.getItem(SESSION_MODULE_KEY) as "ikpp" | "hse") || "ikpp";
+  });
 
   // Navigation View State ('landing' | 'login' | 'module_select' | 'dashboard')
-  const [view, setView] = useState<"landing" | "login" | "module_select" | "dashboard">("landing");
+  const [view, setView] = useState<"landing" | "login" | "module_select" | "dashboard">(() => {
+    if (typeof window === "undefined") return "landing";
+    const savedUser = localStorage.getItem(SESSION_USER_KEY);
+    if (!savedUser) return "landing";
+    try {
+      const parsed = JSON.parse(savedUser);
+      // Only authorized users (Digital Solution & CS) can access
+      if (!isAuthorizedDashboardUser(parsed)) {
+        return "landing";
+      }
+      // CS users always go directly to Dashboard IKPP, never module_select!
+      if (isCsUser(parsed)) {
+        return "dashboard";
+      }
+    } catch {
+      return "landing";
+    }
+    const savedMod = localStorage.getItem(SESSION_MODULE_KEY);
+    return savedMod ? "dashboard" : "module_select";
+  });
 
   const [initialPortal, setInitialPortal] = useState<"customer" | "internal" | "partner">("internal");
 
@@ -47,17 +85,6 @@ export default function App() {
 
   // Filter deep-linking state from Overview cards to Order page
   const [initialOrderFilter, setInitialOrderFilter] = useState<string | undefined>(undefined);
-
-  // Clear any legacy localStorage session keys on startup
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      localStorage.removeItem(LEGACY_SESSION_USER_KEY);
-      sessionStorage.removeItem(LEGACY_SESSION_USER_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
 
   // Persist current active tab when inside dashboard
   useEffect(() => {
@@ -81,36 +108,21 @@ export default function App() {
     }
   }, [view, currentUser, selectedModule]);
 
-  // Verify Bearer token session with server when durable session secret is configured
+  // Sync latest user details from userStore DB on session load
   useEffect(() => {
-    if (!authToken || !sessionSecretConfigured) return;
-    let active = true;
-    fetch("/api/auth/session", {
-      headers: { Authorization: `Bearer ${authToken}` },
-      cache: "no-store",
-    })
-      .then((r) => {
-        if (active && r.status === 401) {
-          handleSignOut();
+    if (currentUser?.email) {
+      const allUsers = getUsers();
+      const latest = allUsers.find((u) => u.email.toLowerCase() === currentUser.email.toLowerCase());
+      if (latest && latest.status === "active") {
+        if (JSON.stringify(latest) !== JSON.stringify(currentUser)) {
+          setCurrentUser(latest);
+          localStorage.setItem(SESSION_USER_KEY, JSON.stringify(latest));
         }
-      })
-      .catch(() => {
-        // Ignore transient network checks while active
-      });
-    return () => {
-      active = false;
-    };
-  }, [authToken, sessionSecretConfigured]);
-
-  // Sync latest user status from userStore for local accounts
-  useEffect(() => {
-    if (!currentUser?.email || authToken) return;
-    const allUsers = getUsers();
-    const latest = allUsers.find((u) => u.email.toLowerCase() === currentUser.email.toLowerCase());
-    if (latest && latest.status !== "active") {
-      handleSignOut();
+      } else if (latest && latest.status !== "active") {
+        handleSignOut();
+      }
     }
-  }, [currentUser, authToken]);
+  }, []);
 
   // Deep-linking navigation handler
   const handleNavigate = (tab: TabType, filterType?: string) => {
@@ -122,15 +134,10 @@ export default function App() {
     setActiveTab(tab);
   };
 
-  const handleLoginSuccess = (
-    user: UserAccount | null,
-    token?: string,
-    hasDurableSessionSecret?: boolean
-  ) => {
-    if (user && isAuthorizedDashboardUser(user)) {
+  const handleLoginSuccess = (user: UserAccount | null) => {
+    if (user) {
       setCurrentUser(user);
-      setAuthToken(token || null);
-      setSessionSecretConfigured(Boolean(hasDurableSessionSecret));
+      localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
 
       if (isCsUser(user)) {
         // Akun CS: LANGSUNG MASUK DASHBOARD IKPP, TIDAK ADA TAMPILAN PILIH MENU IKPP ATAU HSE!
@@ -193,9 +200,7 @@ export default function App() {
 
   const handleSignOut = () => {
     setCurrentUser(null);
-    setAuthToken(null);
-    setSessionSecretConfigured(false);
-    localStorage.removeItem(LEGACY_SESSION_USER_KEY);
+    localStorage.removeItem(SESSION_USER_KEY);
     localStorage.removeItem(SESSION_TAB_KEY);
     localStorage.removeItem(SESSION_MODULE_KEY);
     setSelectedModule(null);
@@ -356,7 +361,7 @@ export default function App() {
 
           {activeTab === "user_approval" && (
             (currentUser?.role === "Super Admin" || currentUser?.email?.toLowerCase() === "digital.solution@pancaran-logistic.id") ? (
-              <UserApprovalPage authToken={authToken} />
+              <UserApprovalPage />
             ) : (
               <Overview onNavigate={handleNavigate} />
             )
