@@ -19,10 +19,17 @@ import {
   KeyRound
 } from "lucide-react";
 import { UserAccount, UserStatus, UserRole } from "../types";
-import { getUsers, updateUserStatus, updateUserPassword, deleteUser, addUserDirect } from "../lib/userStore";
+import {
+  getUsers,
+  updateUserStatus,
+  updateUserPassword,
+  deleteUser,
+  addUserDirect,
+  syncServerUserPassword,
+} from "../lib/userStore";
 import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
-export default function UserApprovalPage() {
+export default function UserApprovalPage({ authToken }: { authToken?: string | null }) {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [filterStatus, setFilterStatus] = useState<"all" | UserStatus>("pending");
   const [searchQuery, setSearchQuery] = useState("");
@@ -116,6 +123,15 @@ export default function UserApprovalPage() {
 
       const createdName = newFullName.trim();
       const createdEmail = newEmail.trim().toLowerCase();
+      if (newStatus === "active") {
+        await syncServerUserPassword(authToken, {
+          email: createdEmail,
+          password: newPassword,
+          fullName: newFullName.trim(),
+          role: newRole,
+          department: newDepartment || newRole,
+        });
+      }
       setNewFullName("");
       setNewEmail("");
       setNewPassword("");
@@ -135,6 +151,14 @@ export default function UserApprovalPage() {
     }
     try {
       const updated = await updateUserPassword(passwordTargetUser.id, resetPasswordValue);
+      await syncServerUserPassword(authToken, {
+        id: passwordTargetUser.id,
+        email: passwordTargetUser.email,
+        password: resetPasswordValue,
+        fullName: passwordTargetUser.fullName,
+        role: passwordTargetUser.role,
+        department: passwordTargetUser.department,
+      });
       setUsers(updated);
       showToast(`Password untuk ${passwordTargetUser.email} berhasil diperbarui.`, "success");
       setPasswordTargetUser(null);

@@ -12,10 +12,13 @@ export interface PortalUserPayload {
   authSource: "server";
 }
 
-interface ClaimedAdminRecord {
+interface ClaimedAccountRecord {
+  id: string;
   email: string;
   fullName: string;
+  role: PortalUserPayload["role"];
   department: string;
+  allowedPortals: Array<"customer" | "internal">;
   passwordHash: string;
   claimedAt: string;
 }
@@ -34,16 +37,59 @@ function getSessionSecret(): Buffer {
   return g.__pancaranPortalSessionSecret;
 }
 
-function getClaimedAdmin(): ClaimedAdminRecord | null {
+function getClaimedAdmin(): ClaimedAccountRecord | null {
   return g.__pancaranClaimedAdmin || null;
 }
 
-function setClaimedAdmin(record: ClaimedAdminRecord): void {
+function setClaimedAdmin(record: ClaimedAccountRecord): void {
   g.__pancaranClaimedAdmin = record;
+}
+
+function getClaimedCs(): ClaimedAccountRecord | null {
+  return g.__pancaranClaimedCs || null;
+}
+
+function setClaimedCs(record: ClaimedAccountRecord): void {
+  g.__pancaranClaimedCs = record;
+}
+
+function getManagedServerUsers(): Map<string, ClaimedAccountRecord> {
+  if (!g.__pancaranManagedUsers) {
+    g.__pancaranManagedUsers = new Map<string, ClaimedAccountRecord>();
+  }
+  return g.__pancaranManagedUsers as Map<string, ClaimedAccountRecord>;
 }
 
 export function isEnvAdminConfigured(): boolean {
   return Boolean((process.env.PORTAL_ADMIN_PASSWORD || "").trim());
+}
+
+export function isEnvCsConfigured(): boolean {
+  return Boolean((process.env.PORTAL_CS_PASSWORD || "").trim());
+}
+
+export function isSessionSecretConfigured(): boolean {
+  return Boolean((process.env.PORTAL_SESSION_SECRET || "").trim());
+}
+
+function getConfiguredAdminEmail(): string {
+  return (
+    process.env.PORTAL_ADMIN_EMAIL ||
+    getClaimedAdmin()?.email ||
+    "digital.solution@pancaran-logistic.id"
+  )
+    .trim()
+    .toLowerCase();
+}
+
+function getConfiguredCsEmail(): string {
+  return (
+    process.env.PORTAL_CS_EMAIL ||
+    getClaimedCs()?.email ||
+    "cs@pancaran-logistic.id"
+  )
+    .trim()
+    .toLowerCase();
 }
 
 function hashScryptPassword(password: string): string {
@@ -137,23 +183,23 @@ export function verifyPortalBearerToken(req: any): PortalUserPayload | null {
 
 export function getPortalAuthStatus() {
   const envAdminConfigured = isEnvAdminConfigured();
-  const claimed = getClaimedAdmin();
-  const adminEmail = (
-    process.env.PORTAL_ADMIN_EMAIL ||
-    claimed?.email ||
-    "digital.solution@pancaran-logistic.id"
-  )
-    .trim()
-    .toLowerCase();
+  const envCsConfigured = isEnvCsConfigured();
+  const claimedAdmin = getClaimedAdmin();
+  const claimedCs = getClaimedCs();
 
   return {
     statusCode: 200,
     payload: {
       success: true,
       envAdminConfigured,
-      adminClaimed: Boolean(claimed),
-      needsFirstRunSetup: !envAdminConfigured && !claimed,
-      adminEmailHint: adminEmail,
+      envCsConfigured,
+      sessionSecretConfigured: isSessionSecretConfigured(),
+      adminClaimed: Boolean(claimedAdmin),
+      csClaimed: Boolean(claimedCs),
+      needsFirstRunSetup: !envAdminConfigured && !claimedAdmin,
+      needsCsSetup: !envCsConfigured && !claimedCs,
+      adminEmailHint: getConfiguredAdminEmail(),
+      csEmailHint: getConfiguredCsEmail(),
     },
   };
 }
@@ -177,6 +223,16 @@ export function claimInitialAdmin(params: Record<string, any>) {
   const rawEmail = typeof params.email === "string" ? params.email.trim().toLowerCase() : "";
   const rawPassword = typeof params.password === "string" ? params.password : "";
   const rawName = typeof params.fullName === "string" ? params.fullName.trim() : "";
+  const activateCs = params.activateCs !== false;
+  const rawCsEmail =
+    typeof params.csEmail === "string" && params.csEmail.trim()
+      ? params.csEmail.trim().toLowerCase()
+      : getConfiguredCsEmail();
+  const rawCsPassword =
+    typeof params.csPassword === "string" && params.csPassword.length > 0
+      ? params.csPassword
+      : rawPassword;
+  const preferredPortal = params.portal === "customer" ? "customer" : "internal";
 
   if (!rawEmail || !isValidEmail(rawEmail)) {
     return {
@@ -184,7 +240,7 @@ export function claimInitialAdmin(params: Record<string, any>) {
       payload: {
         success: false,
         code: "INVALID_EMAIL",
-        message: "Masukkan alamat email yang valid.",
+        message: "Masukkan alamat email Super Admin yang valid.",
       },
     };
   }
@@ -200,23 +256,65 @@ export function claimInitialAdmin(params: Record<string, any>) {
     };
   }
 
+  if (activateCs && !isEnvCsConfigured()) {
+    if (!isValidEmail(rawCsEmail)) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "INVALID_EMAIL",
+          message: "Masukkan alamat email CS yang valid.",
+        },
+      };
+    }
+    if (rawCsPassword.length < 8 || rawCsPassword.length > 128) {
+      return {
+        statusCode: 400,
+        payload: {
+          success: false,
+          code: "WEAK_PASSWORD",
+          message: "Password akun CS minimal harus 8 karakter.",
+        },
+      };
+    }
+  }
+
   const fullName = rawName || "Digital Solution";
   const claimedAt = new Date().toISOString().replace("T", " ").substring(0, 16);
-  const record: ClaimedAdminRecord = {
+  const adminRecord: ClaimedAccountRecord = {
+    id: "user-super-admin-server",
     email: rawEmail,
     fullName,
+    role: "Super Admin",
     department: "IT & Digital Transformation",
+    allowedPortals: ["internal", "customer"],
     passwordHash: hashScryptPassword(rawPassword),
     claimedAt,
   };
-  setClaimedAdmin(record);
+  setClaimedAdmin(adminRecord);
 
+  let csRecord: ClaimedAccountRecord | null = null;
+  if (activateCs && !isEnvCsConfigured() && !getClaimedCs() && rawCsEmail !== rawEmail) {
+    csRecord = {
+      id: "user-cs-internal-server",
+      email: rawCsEmail,
+      fullName: "Customer Service Internal",
+      role: "Internal CS",
+      department: "Customer Service & Helpdesk",
+      allowedPortals: ["internal", "customer"],
+      passwordHash: hashScryptPassword(rawCsPassword),
+      claimedAt,
+    };
+    setClaimedCs(csRecord);
+  }
+
+  const activeRecord = preferredPortal === "customer" && csRecord ? csRecord : adminRecord;
   const user: PortalUserPayload = {
-    id: "user-super-admin-server",
-    email: record.email,
-    fullName: record.fullName,
-    role: "Super Admin",
-    department: record.department,
+    id: activeRecord.id,
+    email: activeRecord.email,
+    fullName: activeRecord.fullName,
+    role: activeRecord.role,
+    department: activeRecord.department,
     status: "active",
     registeredAt: claimedAt,
     lastLoginAt: claimedAt,
@@ -229,6 +327,97 @@ export function claimInitialAdmin(params: Record<string, any>) {
       success: true,
       user,
       token: signSessionToken(user),
+      sessionSecretConfigured: isSessionSecretConfigured(),
+      csActivated: Boolean(csRecord || isEnvCsConfigured()),
+    },
+  };
+}
+
+export function managePortalUserPassword(req: any, params: Record<string, any>) {
+  const caller = verifyPortalBearerToken(req);
+  if (!caller || caller.role !== "Super Admin") {
+    return {
+      statusCode: 403,
+      payload: {
+        success: false,
+        code: "FORBIDDEN",
+        message: "Hanya Super Admin yang terautentikasi yang dapat mengatur password server.",
+      },
+    };
+  }
+
+  const rawEmail = typeof params.email === "string" ? params.email.trim().toLowerCase() : "";
+  const rawPassword = typeof params.password === "string" ? params.password : "";
+  if (!rawEmail || !isValidEmail(rawEmail)) {
+    return {
+      statusCode: 400,
+      payload: {
+        success: false,
+        code: "INVALID_EMAIL",
+        message: "Email user tidak valid.",
+      },
+    };
+  }
+  if (rawPassword.length < 8 || rawPassword.length > 128) {
+    return {
+      statusCode: 400,
+      payload: {
+        success: false,
+        code: "WEAK_PASSWORD",
+        message: "Password minimal harus 8 karakter.",
+      },
+    };
+  }
+
+  const nowStr = new Date().toISOString().replace("T", " ").substring(0, 16);
+  const passwordHash = hashScryptPassword(rawPassword);
+
+  if (rawEmail === getConfiguredCsEmail()) {
+    setClaimedCs({
+      id: "user-cs-internal-1",
+      email: rawEmail,
+      fullName: typeof params.fullName === "string" && params.fullName.trim() ? params.fullName.trim() : "Customer Service Internal",
+      role: "Internal CS",
+      department: "Customer Service & Helpdesk",
+      allowedPortals: ["internal", "customer"],
+      passwordHash,
+      claimedAt: nowStr,
+    });
+  } else {
+    const allowedRoles: Array<PortalUserPayload["role"]> = [
+      "Super Admin",
+      "Internal CS",
+      "Operations Staff",
+      "Fleet Dispatcher",
+      "Management Executive",
+    ];
+    const requestedRole = allowedRoles.includes(params.role) ? params.role : "Operations Staff";
+    const isCustomerOnly =
+      typeof params.department === "string" &&
+      params.department.trim().toLowerCase() === "vip customer account";
+    const allowedPortals: Array<"customer" | "internal"> = isCustomerOnly
+      ? ["customer"]
+      : requestedRole === "Internal CS" || requestedRole === "Super Admin"
+      ? ["internal", "customer"]
+      : ["internal"];
+
+    getManagedServerUsers().set(rawEmail, {
+      id: typeof params.id === "string" && params.id ? params.id : `server-user-${Date.now()}`,
+      email: rawEmail,
+      fullName: typeof params.fullName === "string" && params.fullName.trim() ? params.fullName.trim() : rawEmail.split("@")[0],
+      role: requestedRole,
+      department: typeof params.department === "string" && params.department.trim() ? params.department.trim() : requestedRole,
+      allowedPortals,
+      passwordHash,
+      claimedAt: nowStr,
+    });
+  }
+
+  return {
+    statusCode: 200,
+    payload: {
+      success: true,
+      email: rawEmail,
     },
   };
 }
@@ -267,7 +456,7 @@ function getServerConfiguredAccounts(): ConfiguredAccount[] {
     const claimed = getClaimedAdmin();
     if (claimed) {
       accounts.push({
-        id: "user-super-admin-server",
+        id: claimed.id,
         email: claimed.email,
         fullName: claimed.fullName,
         role: "Super Admin",
@@ -278,7 +467,7 @@ function getServerConfiguredAccounts(): ConfiguredAccount[] {
     }
   }
 
-  // 2. Internal CS account (if configured via process.env)
+  // 2. Internal CS account: process.env ALWAYS overrides any claimed fallback hash
   const envCsPass = (process.env.PORTAL_CS_PASSWORD || "").trim();
   if (envCsPass) {
     const csEmail = (process.env.PORTAL_CS_EMAIL || "cs@pancaran-logistic.id")
@@ -293,6 +482,19 @@ function getServerConfiguredAccounts(): ConfiguredAccount[] {
       allowedPortals: ["internal", "customer"],
       verifyPassword: (candidate: string) => timingSafeComparePlain(candidate, envCsPass),
     });
+  } else {
+    const claimedCs = getClaimedCs();
+    if (claimedCs) {
+      accounts.push({
+        id: claimedCs.id,
+        email: claimedCs.email,
+        fullName: claimedCs.fullName,
+        role: "Internal CS",
+        department: claimedCs.department,
+        allowedPortals: ["internal", "customer"],
+        verifyPassword: (candidate: string) => verifyScryptPassword(candidate, claimedCs.passwordHash),
+      });
+    }
   }
 
   // 3. VIP Customer account (if configured via process.env)
@@ -310,6 +512,21 @@ function getServerConfiguredAccounts(): ConfiguredAccount[] {
       allowedPortals: ["customer"],
       verifyPassword: (candidate: string) => timingSafeComparePlain(candidate, envCustomerPass),
     });
+  }
+
+  // 4. Additional users set by Super Admin via UserApprovalPage
+  for (const [managedEmail, rec] of getManagedServerUsers().entries()) {
+    if (!accounts.some((a) => a.email === managedEmail)) {
+      accounts.push({
+        id: rec.id,
+        email: rec.email,
+        fullName: rec.fullName,
+        role: rec.role,
+        department: rec.department,
+        allowedPortals: rec.allowedPortals,
+        verifyPassword: (candidate: string) => verifyScryptPassword(candidate, rec.passwordHash),
+      });
+    }
   }
 
   return accounts;
@@ -349,6 +566,20 @@ export function loginPortalUser(params: Record<string, any>) {
   const matchedAccount = serverAccounts.find((acc) => acc.email === email);
 
   if (!matchedAccount) {
+    const adminEmail = getConfiguredAdminEmail();
+    const csEmail = getConfiguredCsEmail();
+    if (!isEnvAdminConfigured() && !getClaimedAdmin() && (email === adminEmail || email === csEmail)) {
+      return {
+        statusCode: 403,
+        payload: {
+          success: false,
+          code: "SETUP_REQUIRED",
+          message:
+            "Akun Digital Solution & CS belum diaktifkan. Klik 'Setup Awal Password' untuk mengatur password kedua akun.",
+        },
+      };
+    }
+
     return {
       statusCode: 404,
       payload: {
@@ -403,6 +634,7 @@ export function loginPortalUser(params: Record<string, any>) {
       success: true,
       user,
       token: signSessionToken(user),
+      sessionSecretConfigured: isSessionSecretConfigured(),
     },
   };
 }

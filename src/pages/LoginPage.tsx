@@ -13,7 +13,11 @@ import { UserAccount, UserRole } from "../types";
 interface LoginPageProps {
   initialPortal?: "customer" | "internal" | "partner";
   onBackToHome: () => void;
-  onLoginSuccess: (user: UserAccount | null, token?: string) => void;
+  onLoginSuccess: (
+    user: UserAccount | null,
+    token?: string,
+    sessionSecretConfigured?: boolean
+  ) => void;
 }
 
 const DEPARTMENT_OPTIONS = [
@@ -51,6 +55,8 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [activateCsAccount, setActivateCsAccount] = useState(true);
+  const [csPassword, setCsPassword] = useState("");
 
   // Custom dropdown states
   const [selectedDepartment, setSelectedDepartment] = useState("Digital Solution");
@@ -65,6 +71,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
   // Feedback states
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showSetupCta, setShowSetupCta] = useState(false);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [registerSuccessMsg, setRegisterSuccessMsg] = useState<string | null>(null);
 
@@ -84,6 +91,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
   // Reset inputs & feedback on portal switch
   useEffect(() => {
     setErrorMessage(null);
+    setShowSetupCta(false);
     setInfoMessage(null);
     setRegisterSuccessMsg(null);
     setIsClaimAdminView(false);
@@ -91,6 +99,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
     setEmail("");
     setPassword("");
     setConfirmPassword("");
+    setCsPassword("");
   }, [activePortal]);
 
   // Close dropdowns on outside click
@@ -107,15 +116,29 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const openFirstRunSetup = () => {
+    setErrorMessage(null);
+    setShowSetupCta(false);
+    setInfoMessage(null);
+    setEmail(authStatus?.adminEmailHint || "digital.solution@pancaran-logistic.id");
+    setPassword("");
+    setConfirmPassword("");
+    setActivateCsAccount(true);
+    setCsPassword("");
+    setIsRegisterView(false);
+    setIsClaimAdminView(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setShowSetupCta(false);
     setInfoMessage(null);
     setRegisterSuccessMsg(null);
     setIsLoading(true);
 
     try {
-      if (activePortal === "internal" && isClaimAdminView) {
+      if (isClaimAdminView) {
         if (password.length < 8) {
           setErrorMessage("Password minimal harus 8 karakter.");
           return;
@@ -124,15 +147,23 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
           setErrorMessage("Konfirmasi password tidak cocok.");
           return;
         }
+        if (activateCsAccount && csPassword && csPassword.length < 8) {
+          setErrorMessage("Password akun CS minimal harus 8 karakter.");
+          return;
+        }
         const claimRes = await claimInitialAdminAccount({
           email: email || authStatus?.adminEmailHint || "digital.solution@pancaran-logistic.id",
           password,
           fullName: fullName.trim() || "Digital Solution",
+          activateCs: activateCsAccount,
+          csEmail: authStatus?.csEmailHint || "cs@pancaran-logistic.id",
+          csPassword: activateCsAccount ? csPassword || password : undefined,
+          portal: activePortal,
         });
         if (claimRes.success && claimRes.user) {
-          onLoginSuccess(claimRes.user, claimRes.token);
+          onLoginSuccess(claimRes.user, claimRes.token, claimRes.sessionSecretConfigured);
         } else {
-          setErrorMessage(claimRes.message || "Gagal melakukan aktivasi Super Admin awal.");
+          setErrorMessage(claimRes.message || "Gagal melakukan aktivasi Super Admin & CS awal.");
         }
         return;
       }
@@ -172,8 +203,11 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
       } else {
         const res = await authenticateUser(email, password, activePortal);
         if (res.success && res.user) {
-          onLoginSuccess(res.user, res.token);
+          onLoginSuccess(res.user, res.token, res.sessionSecretConfigured);
         } else {
+          if (res.code === "SETUP_REQUIRED" || authStatus?.needsFirstRunSetup) {
+            setShowSetupCta(true);
+          }
           setErrorMessage(
             res.message || "Gagal Masuk: Email atau password salah atau akun belum aktif."
           );
@@ -220,18 +254,50 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                 </div>
 
                 <h2 className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight text-center">
-                  Customer Portal
+                  {isClaimAdminView ? "Setup Awal Akun" : "Customer Portal"}
                 </h2>
                 <p className="text-slate-500 text-xs font-semibold italic text-center mt-1">
-                  "Welcome to Your Exclusive Logistics Command Center"
+                  {isClaimAdminView
+                    ? "Aktivasi akun Digital Solution & CS Internal"
+                    : '"Welcome to Your Exclusive Logistics Command Center"'}
                 </p>
               </div>
 
+              {/* First-Run Setup Notice in Customer Portal */}
+              {authStatus?.needsFirstRunSetup && !isClaimAdminView && (
+                <div className="mb-4 p-3 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-start justify-between gap-2 text-indigo-900">
+                  <div className="flex items-start gap-2 text-[11px] font-semibold leading-snug">
+                    <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <span>
+                      Akun server CS &amp; Digital Solution belum diaktifkan. Atur password awal sekali.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openFirstRunSetup}
+                    className="shrink-0 px-2.5 py-1 rounded-lg bg-[#008CA8] hover:bg-[#007790] text-white text-[10px] font-bold cursor-pointer"
+                  >
+                    Setup Awal
+                  </button>
+                </div>
+              )}
+
               {/* Error Message Box */}
               {errorMessage && (
-                <div className="mb-4 p-3 bg-rose-50 border border-rose-300 rounded-2xl flex items-start gap-2 text-rose-800 text-xs font-bold">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <div>{errorMessage}</div>
+                <div className="mb-4 p-3 bg-rose-50 border border-rose-300 rounded-2xl text-rose-800 text-xs font-bold space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div>{errorMessage}</div>
+                  </div>
+                  {showSetupCta && !isClaimAdminView && (
+                    <button
+                      type="button"
+                      onClick={openFirstRunSetup}
+                      className="w-full py-1.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                    >
+                      Atur Password Awal Akun CS &amp; Digital Solution
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -243,62 +309,142 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                 </div>
               )}
 
-              {/* Customer Login Form */}
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1.5">
-                    EMAIL ADDRESS
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              {/* Customer Login or First-Run Setup Form */}
+              {isClaimAdminView ? (
+                <form onSubmit={handleSubmit} className="space-y-3.5">
+                  <div>
+                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1">
+                      EMAIL SUPER ADMIN
+                    </label>
                     <input
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="cs@pancaran-logistic.id"
-                      className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl pl-10 pr-4 py-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-all font-medium"
+                      className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none font-medium"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1.5">
-                    PASSWORD
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <div>
+                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1">
+                      PASSWORD AWAL (MIN. 8 KARAKTER)
+                    </label>
                     <input
                       type={showPassword ? "text" : "password"}
                       required
+                      minLength={8}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl pl-10 pr-10 py-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-all font-medium"
+                      placeholder="Masukkan password awal"
+                      className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none font-medium"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
                   </div>
-                </div>
+                  <div>
+                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1">
+                      KONFIRMASI PASSWORD
+                    </label>
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={8}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Ulangi password"
+                      className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none font-medium"
+                    />
+                  </div>
+                  <label className="flex items-start gap-2 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activateCsAccount}
+                      onChange={(e) => setActivateCsAccount(e.target.checked)}
+                      className="mt-0.5 rounded"
+                    />
+                    <span>
+                      Aktifkan juga akun CS ({authStatus?.csEmailHint || "cs@pancaran-logistic.id"}) dengan password awal yang sama
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full bg-[#008CA8] hover:bg-[#007790] text-white font-extrabold text-xs tracking-wider py-3 px-4 rounded-full transition-all shadow-md cursor-pointer uppercase flex items-center justify-center gap-2"
+                  >
+                    {isLoading ? (
+                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <span>AKTIFKAN &amp; MASUK</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsClaimAdminView(false);
+                      setErrorMessage(null);
+                      setEmail("");
+                      setPassword("");
+                      setConfirmPassword("");
+                    }}
+                    className="w-full text-[11px] font-bold text-[#008CA8] hover:underline cursor-pointer pt-1"
+                  >
+                    Kembali ke Login
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div>
+                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1.5">
+                      EMAIL ADDRESS
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="cs@pancaran-logistic.id"
+                        className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl pl-10 pr-4 py-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-all font-medium"
+                      />
+                    </div>
+                  </div>
 
-                {/* Sign In Button */}
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full bg-[#008CA8] hover:bg-[#007790] text-white font-extrabold text-xs tracking-wider py-3.5 px-4 rounded-full transition-all shadow-md shadow-[#008CA8]/25 cursor-pointer uppercase flex items-center justify-center gap-2 mt-3"
-                >
-                  {isLoading ? (
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  ) : (
-                    <span>SIGN IN TO PORTAL</span>
-                  )}
-                </button>
-              </form>
+                  <div>
+                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1.5">
+                      PASSWORD
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-[#008CA8] focus:bg-white rounded-2xl pl-10 pr-10 py-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-all font-medium"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sign In Button */}
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full bg-[#008CA8] hover:bg-[#007790] text-white font-extrabold text-xs tracking-wider py-3.5 px-4 rounded-full transition-all shadow-md shadow-[#008CA8]/25 cursor-pointer uppercase flex items-center justify-center gap-2 mt-3"
+                  >
+                    {isLoading ? (
+                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <span>SIGN IN TO PORTAL</span>
+                    )}
+                  </button>
+                </form>
+              )}
 
               {/* Bottom Section */}
               <div className="mt-7 pt-4 text-center space-y-3 border-t border-slate-100/80">
@@ -358,33 +504,37 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                   <div className="flex items-start gap-2 text-[11px] font-semibold leading-snug">
                     <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                     <span>
-                      Password Super Admin server belum diatur. Atur sekali untuk mengaktifkan login Super Admin.
+                      Akun Digital Solution &amp; CS server belum diaktifkan. Atur password awal sekali.
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setErrorMessage(null);
-                      setInfoMessage(null);
-                      setEmail(authStatus.adminEmailHint || "digital.solution@pancaran-logistic.id");
-                      setPassword("");
-                      setConfirmPassword("");
-                      setIsClaimAdminView(true);
-                    }}
+                    onClick={openFirstRunSetup}
                     className="shrink-0 px-2.5 py-1 rounded-lg bg-[#5438FF] hover:bg-[#4326f0] text-white text-[10px] font-bold cursor-pointer"
                   >
-                    Setup Admin
+                    Setup Awal
                   </button>
                 </div>
               )}
 
               {/* Error Message Box */}
               {errorMessage && (
-                <div className="mb-4 p-3.5 bg-rose-50 border border-rose-300 rounded-2xl flex items-start gap-2.5 text-rose-800 animate-in fade-in">
-                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                  <div className="text-xs font-bold leading-relaxed">
-                    {errorMessage}
+                <div className="mb-4 p-3.5 bg-rose-50 border border-rose-300 rounded-2xl text-rose-800 animate-in fade-in space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="text-xs font-bold leading-relaxed">
+                      {errorMessage}
+                    </div>
                   </div>
+                  {showSetupCta && !isClaimAdminView && (
+                    <button
+                      type="button"
+                      onClick={openFirstRunSetup}
+                      className="w-full py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      Atur Password Awal Digital Solution &amp; CS
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -593,23 +743,36 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                 </div>
 
                 {isClaimAdminView && (
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                      Confirm Password
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type={showPassword ? "text" : "password"}
-                        required
-                        minLength={8}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Ulangi password (min. 8 karakter)"
-                        className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-blue-500 focus:bg-white rounded-xl pl-10 pr-10 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-all"
-                      />
+                  <>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 block mb-1.5">
+                        Confirm Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          required
+                          minLength={8}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Ulangi password (min. 8 karakter)"
+                          className="w-full bg-[#F8FAFC] border border-slate-200 focus:border-blue-500 focus:bg-white rounded-xl pl-10 pr-10 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-all"
+                        />
+                      </div>
                     </div>
-                  </div>
+                    <label className="flex items-start gap-2.5 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activateCsAccount}
+                        onChange={(e) => setActivateCsAccount(e.target.checked)}
+                        className="mt-0.5 rounded"
+                      />
+                      <span>
+                        Aktifkan juga akun CS ({authStatus?.csEmailHint || "cs@pancaran-logistic.id"}) dengan password awal yang sama
+                      </span>
+                    </label>
+                  </>
                 )}
 
                 {/* Main Submit Button */}

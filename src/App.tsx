@@ -26,6 +26,7 @@ export default function App() {
   // Current Logged In User Account & Bearer token (held strictly in React memory)
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [sessionSecretConfigured, setSessionSecretConfigured] = useState<boolean>(false);
 
   // Selected Dashboard Module ('ikpp' | 'hse' | null)
   const [selectedModule, setSelectedModule] = useState<"ikpp" | "hse" | null>("ikpp");
@@ -80,16 +81,16 @@ export default function App() {
     }
   }, [view, currentUser, selectedModule]);
 
-  // Verify Bearer token session with server if token is present
+  // Verify Bearer token session with server when durable session secret is configured
   useEffect(() => {
-    if (!authToken) return;
+    if (!authToken || !sessionSecretConfigured) return;
     let active = true;
     fetch("/api/auth/session", {
       headers: { Authorization: `Bearer ${authToken}` },
       cache: "no-store",
     })
       .then((r) => {
-        if (active && !r.ok) {
+        if (active && r.status === 401) {
           handleSignOut();
         }
       })
@@ -99,7 +100,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [authToken]);
+  }, [authToken, sessionSecretConfigured]);
 
   // Sync latest user status from userStore for local accounts
   useEffect(() => {
@@ -121,10 +122,15 @@ export default function App() {
     setActiveTab(tab);
   };
 
-  const handleLoginSuccess = (user: UserAccount | null, token?: string) => {
+  const handleLoginSuccess = (
+    user: UserAccount | null,
+    token?: string,
+    hasDurableSessionSecret?: boolean
+  ) => {
     if (user && isAuthorizedDashboardUser(user)) {
       setCurrentUser(user);
       setAuthToken(token || null);
+      setSessionSecretConfigured(Boolean(hasDurableSessionSecret));
 
       if (isCsUser(user)) {
         // Akun CS: LANGSUNG MASUK DASHBOARD IKPP, TIDAK ADA TAMPILAN PILIH MENU IKPP ATAU HSE!
@@ -188,6 +194,7 @@ export default function App() {
   const handleSignOut = () => {
     setCurrentUser(null);
     setAuthToken(null);
+    setSessionSecretConfigured(false);
     localStorage.removeItem(LEGACY_SESSION_USER_KEY);
     localStorage.removeItem(SESSION_TAB_KEY);
     localStorage.removeItem(SESSION_MODULE_KEY);
@@ -349,7 +356,7 @@ export default function App() {
 
           {activeTab === "user_approval" && (
             (currentUser?.role === "Super Admin" || currentUser?.email?.toLowerCase() === "digital.solution@pancaran-logistic.id") ? (
-              <UserApprovalPage />
+              <UserApprovalPage authToken={authToken} />
             ) : (
               <Overview onNavigate={handleNavigate} />
             )

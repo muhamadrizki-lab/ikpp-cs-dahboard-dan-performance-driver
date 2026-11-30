@@ -27,7 +27,8 @@ import {
   claimInitialAdmin,
   getPortalAuthStatus,
   getPortalSession,
-  loginPortalUser
+  loginPortalUser,
+  managePortalUserPassword
 } from "./server/portalAuth.ts";
 
 const SPREADSHEET_ID = "1pavvP7EtzMvHiIhCP5X_aoTVP5nLkV03Vw_IV0iQkxU";
@@ -1628,6 +1629,11 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
 
   app.get("/api/auth/session", (req, res) => {
     const result = getPortalSession(req);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
+  });
+
+  app.post("/api/auth/manage-user", (req, res) => {
+    const result = managePortalUserPassword(req, req.body || {});
     return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 

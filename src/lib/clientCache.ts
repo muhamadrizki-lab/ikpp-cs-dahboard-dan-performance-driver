@@ -13,8 +13,8 @@ interface SyncCycleAnchor {
   lastSyncAtMs: number;
 }
 
-const STORAGE_PREFIX = "p1_api_cache_v2:";
-const LEGACY_STORAGE_PREFIX = "p1_api_cache_v1:";
+const STORAGE_PREFIX = "p1_api_cache_v3:";
+const LEGACY_STORAGE_PREFIXES = ["p1_api_cache_v1:", "p1_api_cache_v2:"];
 const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v4";
 const LEGACY_SYNC_ANCHOR_KEYS = [
   "p1_sync_cycle_anchor_v1",
@@ -59,7 +59,7 @@ function cleanupLegacyStorage(): void {
       const keysToRemove: string[] = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
-        if (k && k.startsWith(LEGACY_STORAGE_PREFIX)) {
+        if (k && LEGACY_STORAGE_PREFIXES.some((prefix) => k.startsWith(prefix))) {
           keysToRemove.push(k);
         }
       }
@@ -74,7 +74,7 @@ function cleanupLegacyStorage(): void {
 
 /**
  * Computes fixed wall-clock 15-minute slots (:00, :15, :30, :45 of every hour).
- * Example: 20:54 -> cycleStartMs = 20:45:00, nextSyncAtMs = 21:00:00.
+ * Example: 21:09 -> cycleStartMs = 21:00:00, nextSyncAtMs = 21:15:00.
  */
 export function getWallClockSyncWindow(now = Date.now()): {
   cycleStartMs: number;

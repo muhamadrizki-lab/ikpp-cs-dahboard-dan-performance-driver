@@ -279,9 +279,14 @@ export function isAuthorizedDashboardUser(user?: UserAccount | null): boolean {
 export interface PortalAuthStatusResponse {
   success: boolean;
   envAdminConfigured: boolean;
+  envCsConfigured?: boolean;
+  sessionSecretConfigured?: boolean;
   adminClaimed: boolean;
+  csClaimed?: boolean;
   needsFirstRunSetup: boolean;
+  needsCsSetup?: boolean;
   adminEmailHint: string;
+  csEmailHint?: string;
 }
 
 export async function fetchPortalAuthStatus(): Promise<PortalAuthStatusResponse | null> {
@@ -298,10 +303,15 @@ export async function claimInitialAdminAccount(data: {
   email: string;
   password: string;
   fullName?: string;
+  activateCs?: boolean;
+  csEmail?: string;
+  csPassword?: string;
+  portal?: PortalKind;
 }): Promise<{
   success: boolean;
   user?: UserAccount;
   token?: string;
+  sessionSecretConfigured?: boolean;
   message?: string;
 }> {
   try {
@@ -324,12 +334,45 @@ export async function claimInitialAdminAccount(data: {
       success: true,
       user: safeUser,
       token: typeof json.token === "string" ? json.token : undefined,
+      sessionSecretConfigured: Boolean(json.sessionSecretConfigured),
     };
   } catch {
     return {
       success: false,
       message: "Tidak dapat terhubung ke server autentikasi.",
     };
+  }
+}
+
+export async function syncServerUserPassword(
+  token: string | null | undefined,
+  data: {
+    id?: string;
+    email: string;
+    password: string;
+    fullName?: string;
+    role?: UserRole;
+    department?: string;
+  }
+): Promise<{ success: boolean; message?: string }> {
+  if (!token) return { success: false };
+  try {
+    const res = await fetch("/api/auth/manage-user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+      body: JSON.stringify(data),
+    });
+    const json = await res.json().catch(() => null);
+    return {
+      success: Boolean(res.ok && json?.success),
+      message: json?.message,
+    };
+  } catch {
+    return { success: false };
   }
 }
 
@@ -345,6 +388,8 @@ export async function authenticateUser(
   success: boolean;
   user?: UserAccount;
   token?: string;
+  sessionSecretConfigured?: boolean;
+  code?: string;
   message?: string;
 }> {
   const cleanEmail = email.trim().toLowerCase();
@@ -380,13 +425,15 @@ export async function authenticateUser(
         success: true,
         user: safeUser,
         token: typeof json.token === "string" ? json.token : undefined,
+        sessionSecretConfigured: Boolean(json.sessionSecretConfigured),
       };
     }
 
-    // If the email belongs to a server-managed account and password/portal failed, reject immediately
+    // If the email belongs to a server-managed account or setup is required, return server response
     if (json && json.code && json.code !== "NOT_SERVER_ACCOUNT") {
       return {
         success: false,
+        code: String(json.code),
         message: json.message || "Gagal Masuk: Email atau password yang Anda masukkan salah.",
       };
     }
