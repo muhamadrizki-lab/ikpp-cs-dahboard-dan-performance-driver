@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { UserAccount, UserStatus, UserRole } from "../types";
 import { getUsers, updateUserStatus, deleteUser, addUserDirect } from "../lib/userStore";
+import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 export default function UserApprovalPage() {
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -132,7 +133,7 @@ export default function UserApprovalPage() {
   const inactiveCount = users.filter(u => u.status === "inactive").length;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="space-y-6 max-w-7xl mx-auto pb-8 overflow-y-auto h-full w-full flex flex-col pr-2">
       {/* Toast Alert Notification */}
       {toastMessage && (
         <div 
@@ -572,6 +573,7 @@ export default function UserApprovalPage() {
           </div>
         </div>
       )}
+      <SyncCountdownFooter className="mt-auto" />
     </div>
   );
 }

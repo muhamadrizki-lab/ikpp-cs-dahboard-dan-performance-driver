@@ -15,6 +15,7 @@ import { formatJobOrderCode, mapCSStatus } from "../lib/statusMapper";
 import DetailListModal from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
 import { useRouteFreightMappings } from "../hooks/useRouteFreightMappings";
+import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 interface OrderProps {
   initialTypeFilter?: string;
@@ -1363,6 +1364,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
         />
       )}
 
+      <SyncCountdownFooter />
       </div>
 
       {/* Detail List Modal for KPI Clicks */}

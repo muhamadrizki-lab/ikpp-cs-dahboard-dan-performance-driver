@@ -1,13 +1,118 @@
+import {
+  SYNC_CYCLE_MS,
+  SYNC_CYCLE_TRIGGER_EVENT,
+  advanceSyncCycle,
+  getSyncCycleState,
+} from "./clientCache";
+
+const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+let sharedLastActivityAt = Date.now();
+let sharedSchedulerRefs = 0;
+let sharedSchedulerTimer: ReturnType<typeof setInterval> | null = null;
+let sharedListenersBound = false;
+
+function isSharedVisibleAndActive(idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS): boolean {
+  if (typeof document !== "undefined" && document.hidden) return false;
+  if (Date.now() - sharedLastActivityAt > idleTimeoutMs) return false;
+  return true;
+}
+
+function checkAndAdvanceGlobalCycle(): void {
+  if (!isSharedVisibleAndActive()) return;
+  const { remainingMs } = getSyncCycleState();
+  if (remainingMs === 0) {
+    advanceSyncCycle(true);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(SYNC_CYCLE_TRIGGER_EVENT, { detail: { forceRefresh: false } })
+      );
+    }
+  }
+}
+
+function handleSharedActivity(): void {
+  sharedLastActivityAt = Date.now();
+  checkAndAdvanceGlobalCycle();
+}
+
+export function retainGlobalSyncScheduler(): () => void {
+  sharedSchedulerRefs++;
+  if (typeof window !== "undefined" && !sharedListenersBound) {
+    sharedListenersBound = true;
+    document.addEventListener("visibilitychange", handleSharedActivity);
+    window.addEventListener("pointerdown", handleSharedActivity, { passive: true });
+    window.addEventListener("keydown", handleSharedActivity, { passive: true });
+    window.addEventListener("focus", handleSharedActivity, { passive: true });
+  }
+  if (!sharedSchedulerTimer) {
+    sharedSchedulerTimer = setInterval(checkAndAdvanceGlobalCycle, 15_000);
+  }
+  return () => {
+    sharedSchedulerRefs = Math.max(0, sharedSchedulerRefs - 1);
+    if (sharedSchedulerRefs === 0) {
+      if (sharedSchedulerTimer) {
+        clearInterval(sharedSchedulerTimer);
+        sharedSchedulerTimer = null;
+      }
+      if (typeof window !== "undefined" && sharedListenersBound) {
+        sharedListenersBound = false;
+        document.removeEventListener("visibilitychange", handleSharedActivity);
+        window.removeEventListener("pointerdown", handleSharedActivity);
+        window.removeEventListener("keydown", handleSharedActivity);
+        window.removeEventListener("focus", handleSharedActivity);
+      }
+    }
+  };
+}
+
 /**
  * Visibility- & idle-aware polling helper that avoids firing background API
  * requests while the browser tab is hidden/minimized or inactive for long
- * periods, and refreshes once upon return if the interval has elapsed.
+ * periods. For standard 15-minute dashboard sync intervals, all subscribers
+ * synchronize to the shared 15-minute cycle so refreshes fire together.
  */
 export function createVisibilityAwareInterval(
-  callback: () => void,
+  callback: (forceRefresh?: boolean) => void,
   intervalMs: number,
-  idleTimeoutMs = 10 * 60 * 1000
+  idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
 ): () => void {
+  if (intervalMs === SYNC_CYCLE_MS && typeof window !== "undefined") {
+    const releaseScheduler = retainGlobalSyncScheduler();
+    let pendingTrigger = false;
+    let pendingForce = false;
+
+    const onTrigger = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ forceRefresh?: boolean }>).detail;
+      const force = Boolean(detail?.forceRefresh);
+      if (typeof document !== "undefined" && document.hidden) {
+        pendingTrigger = true;
+        pendingForce = pendingForce || force;
+        return;
+      }
+      pendingTrigger = false;
+      pendingForce = false;
+      callback(force);
+    };
+
+    const onResume = () => {
+      if (pendingTrigger && typeof document !== "undefined" && !document.hidden) {
+        const force = pendingForce;
+        pendingTrigger = false;
+        pendingForce = false;
+        callback(force);
+      }
+    };
+
+    window.addEventListener(SYNC_CYCLE_TRIGGER_EVENT, onTrigger);
+    document.addEventListener("visibilitychange", onResume);
+
+    return () => {
+      window.removeEventListener(SYNC_CYCLE_TRIGGER_EVENT, onTrigger);
+      document.removeEventListener("visibilitychange", onResume);
+      releaseScheduler();
+    };
+  }
+
   let lastRunAt = Date.now();
   let lastActivityAt = Date.now();
   let pausedForIdle = false;
@@ -26,7 +131,7 @@ export function createVisibilityAwareInterval(
       return;
     }
     lastRunAt = Date.now();
-    callback();
+    callback(false);
   };
 
   const timer = setInterval(runIfVisible, intervalMs);
@@ -37,7 +142,7 @@ export function createVisibilityAwareInterval(
       pausedForIdle = false;
       if (Date.now() - lastRunAt >= intervalMs) {
         lastRunAt = Date.now();
-        callback();
+        callback(false);
       }
     }
   };
@@ -51,7 +156,7 @@ export function createVisibilityAwareInterval(
       if (typeof document === "undefined" || !document.hidden) {
         if (now - lastRunAt >= intervalMs) {
           lastRunAt = now;
-          callback();
+          callback(false);
         }
       }
     }

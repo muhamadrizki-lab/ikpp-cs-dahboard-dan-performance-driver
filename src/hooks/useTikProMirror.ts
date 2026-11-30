@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { TikProMirrorData } from "../types";
 import { createVisibilityAwareInterval } from "../lib/polling";
-import { getCachedJson, setCachedJson } from "../lib/clientCache";
+import { getCachedJson, getSyncCycleState, setCachedJson } from "../lib/clientCache";
 
 const FALLBACK_SNAPSHOT: TikProMirrorData = {
   lastSyncedAt: new Date().toISOString(),
@@ -103,7 +103,12 @@ let cachedFirebaseToken: { token: string; timestamp: number } | null = null;
 
 async function fetchTikProServer(force = false): Promise<TikProMirrorData | null> {
   if (!force) {
-    if (tikproClientCache && Date.now() - tikproClientCache.timestamp < TIKPRO_CLIENT_CACHE_TTL) {
+    const { cycleStartMs } = getSyncCycleState();
+    if (
+      tikproClientCache &&
+      Date.now() - tikproClientCache.timestamp < TIKPRO_CLIENT_CACHE_TTL &&
+      tikproClientCache.timestamp >= cycleStartMs
+    ) {
       return tikproClientCache.data;
     }
     const stored = getCachedJson<TikProMirrorData>(TIKPRO_CACHE_KEY, TIKPRO_CLIENT_CACHE_TTL);

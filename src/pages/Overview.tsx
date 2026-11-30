@@ -16,6 +16,7 @@ import { mapCSStatus } from "../lib/statusMapper";
 import DetailListModal, { isRepoPdtItem } from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
 import { useRouteFreightMappings } from "../hooks/useRouteFreightMappings";
+import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 const isRepoPdtOrder = (o: Order) => isRepoPdtItem(o);
 
@@ -1141,6 +1142,8 @@ export default function Overview({ onNavigate, currentUser }: OverviewProps) {
         </div>
 
       </div>
+
+      <SyncCountdownFooter />
       </div>
 
       {/* Detail List Modal for KPI Clicks */}

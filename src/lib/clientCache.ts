@@ -1,13 +1,122 @@
+export const SYNC_CYCLE_MS = 15 * 60 * 1000;
+export const SYNC_CYCLE_UPDATED_EVENT = "p1:sync-cycle-updated";
+export const SYNC_CYCLE_TRIGGER_EVENT = "p1:sync-cycle-trigger";
+
 interface CacheEntry<T> {
   data: T;
   timestamp: number;
 }
 
+interface SyncCycleAnchor {
+  cycleStartMs: number;
+  lastSyncAtMs: number;
+}
+
 const STORAGE_PREFIX = "p1_api_cache_v1:";
+const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v1";
 const MAX_STORAGE_BYTES = 1_500_000;
 
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+let memorySyncAnchor: SyncCycleAnchor | null = null;
+
+function readSyncAnchor(): SyncCycleAnchor | null {
+  if (memorySyncAnchor) return memorySyncAnchor;
+  if (typeof window !== "undefined" && window.sessionStorage) {
+    try {
+      const raw = window.sessionStorage.getItem(SYNC_ANCHOR_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SyncCycleAnchor>;
+        if (
+          typeof parsed.cycleStartMs === "number" &&
+          typeof parsed.lastSyncAtMs === "number"
+        ) {
+          memorySyncAnchor = {
+            cycleStartMs: parsed.cycleStartMs,
+            lastSyncAtMs: parsed.lastSyncAtMs,
+          };
+          return memorySyncAnchor;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+  return null;
+}
+
+function writeSyncAnchor(anchor: SyncCycleAnchor): void {
+  memorySyncAnchor = anchor;
+  if (typeof window !== "undefined" && window.sessionStorage) {
+    try {
+      window.sessionStorage.setItem(SYNC_ANCHOR_KEY, JSON.stringify(anchor));
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+}
+
+function ensureSyncAnchor(now = Date.now()): SyncCycleAnchor {
+  const existing = readSyncAnchor();
+  if (existing) return existing;
+  const fresh: SyncCycleAnchor = { cycleStartMs: now, lastSyncAtMs: now };
+  writeSyncAnchor(fresh);
+  return fresh;
+}
+
+function dispatchSyncUpdated(anchor: SyncCycleAnchor): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(SYNC_CYCLE_UPDATED_EVENT, { detail: anchor })
+    );
+  }
+}
+
+export function getSyncCycleState(now = Date.now()): {
+  cycleStartMs: number;
+  lastSyncAtMs: number;
+  nextSyncAtMs: number;
+  remainingMs: number;
+} {
+  const anchor = ensureSyncAnchor(now);
+  const nextSyncAtMs = anchor.cycleStartMs + SYNC_CYCLE_MS;
+  const remainingMs = Math.max(0, nextSyncAtMs - now);
+  return {
+    cycleStartMs: anchor.cycleStartMs,
+    lastSyncAtMs: anchor.lastSyncAtMs,
+    nextSyncAtMs,
+    remainingMs,
+  };
+}
+
+export function advanceSyncCycle(clearCaches = true, now = Date.now()): SyncCycleAnchor {
+  if (clearCaches) {
+    clearCachedJson();
+  }
+  const next: SyncCycleAnchor = { cycleStartMs: now, lastSyncAtMs: now };
+  writeSyncAnchor(next);
+  dispatchSyncUpdated(next);
+  return next;
+}
+
+export function touchSyncTimestamp(now = Date.now()): SyncCycleAnchor {
+  const existing = readSyncAnchor();
+  const next: SyncCycleAnchor = existing
+    ? { cycleStartMs: existing.cycleStartMs, lastSyncAtMs: now }
+    : { cycleStartMs: now, lastSyncAtMs: now };
+  writeSyncAnchor(next);
+  dispatchSyncUpdated(next);
+  return next;
+}
+
+export function triggerGlobalSyncNow(): void {
+  advanceSyncCycle(true);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(SYNC_CYCLE_TRIGGER_EVENT, { detail: { forceRefresh: true } })
+    );
+  }
+}
 
 function getStorageKey(key: string): string {
   return `${STORAGE_PREFIX}${key}`;
@@ -44,9 +153,16 @@ function evictOldestStorageEntries(): void {
 
 export function getCachedJson<T>(key: string, ttlMs: number): T | null {
   const now = Date.now();
+  const cycleStartMs = readSyncAnchor()?.cycleStartMs ?? 0;
+  const isEntryFresh = (ts: number) => {
+    if (now - ts >= ttlMs) return false;
+    if (ttlMs >= SYNC_CYCLE_MS && cycleStartMs > 0 && ts < cycleStartMs) return false;
+    return true;
+  };
+
   const mem = memoryCache.get(key);
   if (mem) {
-    if (now - mem.timestamp < ttlMs) {
+    if (isEntryFresh(mem.timestamp)) {
       return mem.data as T;
     }
     memoryCache.delete(key);
@@ -61,7 +177,7 @@ export function getCachedJson<T>(key: string, ttlMs: number): T | null {
         if (
           parsed &&
           typeof parsed.timestamp === "number" &&
-          now - parsed.timestamp < ttlMs &&
+          isEntryFresh(parsed.timestamp) &&
           parsed.data !== undefined
         ) {
           memoryCache.set(key, parsed);
@@ -82,11 +198,13 @@ export function getCachedJson<T>(key: string, ttlMs: number): T | null {
 }
 
 export function setCachedJson<T>(key: string, data: T): void {
+  const now = Date.now();
   const entry: CacheEntry<T> = {
     data,
-    timestamp: Date.now(),
+    timestamp: now,
   };
   memoryCache.set(key, entry);
+  touchSyncTimestamp(now);
 
   if (typeof window !== "undefined" && window.sessionStorage) {
     const storageKey = getStorageKey(key);
@@ -150,7 +268,7 @@ export function clearCachedJson(keyPrefix?: string): void {
 export async function fetchJsonCached<T>(
   cacheKey: string,
   url: string,
-  ttlMs = 900_000,
+  ttlMs = SYNC_CYCLE_MS,
   forceRefresh = false,
   fetchInit?: RequestInit
 ): Promise<T> {

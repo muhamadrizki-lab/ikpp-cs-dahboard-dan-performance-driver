@@ -1,5 +1,5 @@
 import { Order } from "../types";
-import { getCachedJson, setCachedJson } from "./clientCache";
+import { getCachedJson, getSyncCycleState, setCachedJson } from "./clientCache";
 import {
   SPREADSHEET_ID,
   GID_POOLING,
@@ -18,7 +18,13 @@ let sinarmasLookupCache: { timestamp: number; data: Map<string, { unit: string; 
 let sinarmasLookupInFlight: Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> | null = null;
 
 async function fetchSinarmasLookupMap(forceRefresh = false): Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> {
-  if (!forceRefresh && sinarmasLookupCache && Date.now() - sinarmasLookupCache.timestamp < ORDERS_CLIENT_CACHE_TTL_MS) {
+  const { cycleStartMs } = getSyncCycleState();
+  if (
+    !forceRefresh &&
+    sinarmasLookupCache &&
+    Date.now() - sinarmasLookupCache.timestamp < ORDERS_CLIENT_CACHE_TTL_MS &&
+    sinarmasLookupCache.timestamp >= cycleStartMs
+  ) {
     return sinarmasLookupCache.data;
   }
   if (!forceRefresh && sinarmasLookupInFlight) {

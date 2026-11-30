@@ -30,7 +30,7 @@ export default function DatabasePage() {
   }, []);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16 overflow-y-auto pr-2">
+    <div className="space-y-6 max-w-7xl mx-auto p-4 sm:p-5 w-full">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-3">

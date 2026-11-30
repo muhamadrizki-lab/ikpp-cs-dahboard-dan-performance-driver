@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   CalendarDays
 } from "lucide-react";
+import SyncCountdownFooter from "./SyncCountdownFooter";
 
 export default function TikProLiveDashboard() {
   const {
@@ -226,6 +227,7 @@ export default function TikProLiveDashboard() {
           onDeleteRepo={deleteRepo}
         />
       )}
+      <SyncCountdownFooter className="mt-auto" />
     </div>
   );
 }

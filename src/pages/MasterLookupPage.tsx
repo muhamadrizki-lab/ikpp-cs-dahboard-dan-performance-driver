@@ -22,6 +22,7 @@ import { fetchLiveOrdersClient, fetchExecutedShipmentsClient } from "../lib/fetc
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
 import { useRouteFreightMappings } from "../hooks/useRouteFreightMappings";
 import { isCsUser } from "../lib/userStore";
+import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 interface MasterLookupPageProps {
   currentUser?: UserAccount | null;
@@ -222,7 +223,7 @@ export default function MasterLookupPage({ currentUser }: MasterLookupPageProps)
   }
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16 overflow-y-auto pr-2">
+    <div className="space-y-6 max-w-7xl mx-auto pb-8 overflow-y-auto h-full w-full flex flex-col pr-2">
       {/* Toast Synchronization Alert */}
       {toastMessage && (
         <div className="bg-emerald-500 text-white px-4 py-3 rounded-2xl shadow-lg flex items-center justify-between text-xs font-bold animate-in fade-in slide-in-from-top duration-200">
@@ -461,6 +462,7 @@ export default function MasterLookupPage({ currentUser }: MasterLookupPageProps)
           </div>
         </div>
       )}
+      <SyncCountdownFooter className="mt-auto" />
     </div>
   );
 }

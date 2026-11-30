@@ -9,6 +9,7 @@ import { useFirebaseRealtime } from "../hooks/useFirebaseRealtime";
 import { FleetUnit, UnitStatus } from "../types";
 import { fetchAvailabilitySheetUnits, PA_IKPP_URL, CS_SOTO_MASTER_DICTIONARY } from "../lib/fetchPerformancePaIkpp";
 import { createVisibilityAwareInterval } from "../lib/polling";
+import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 export default function AvailabilityPage() {
   const {
@@ -1278,6 +1279,7 @@ export default function AvailabilityPage() {
           </div>
         </div>
       )}
+      <SyncCountdownFooter />
       </div>
     </motion.div>
   );

@@ -2580,39 +2580,91 @@ export async function getMoboSummaryData(params: Record<string, any> = {}): Prom
         dataStart = rawRows[1]?.some((c) => c === "Time" || c === "Location") ? 2 : 1;
       }
 
-      const parsedItems: any[] = [];
+      const dicts = {
+        years: [] as string[],
+        months: [] as string[],
+        entities: [] as string[],
+        groups: [] as string[],
+        customers: [] as string[]
+      };
+      const dictIdx = (arr: string[], map: Map<string, number>, val: string): number => {
+        let idx = map.get(val);
+        if (idx === undefined) {
+          idx = arr.length;
+          arr.push(val);
+          map.set(val, idx);
+        }
+        return idx;
+      };
+      const yearIdxMap = new Map<string, number>();
+      const monthIdxMap = new Map<string, number>();
+      const entityIdxMap = new Map<string, number>();
+      const groupIdxMap = new Map<string, number>();
+      const custIdxMap = new Map<string, number>();
+
+      const aggMap = new Map<
+        string,
+        {
+          yi: number;
+          mi: number;
+          ei: number;
+          gi: number;
+          w: number;
+          ci: number;
+          id: string;
+          driver: string;
+          cnt: number;
+          scSum: number;
+          m: number;
+          n: number;
+          mu: number;
+          b: number;
+          t: number;
+          s: number;
+          actCnt: number;
+          ships: Set<string>;
+          nopols: Set<string>;
+        }
+      >();
+
       const yearsSet = new Set<string>();
       const monthsSet = new Set<string>();
       const entitiesSet = new Set<string>();
       const groupsSet = new Set<string>();
+      let rawTotalRecords = 0;
 
       for (let i = dataStart; i < rawRows.length; i++) {
         const r = rawRows[i];
         if (!r || r.length < 10) continue;
         const shipno = r[0] || "";
-        const dateStr = r[1] || "";
         const id = r[2] || "";
         const driver = r[3] || "";
-        const nopol = r[4] || "";
+        const nopol = (r[4] || "").trim();
         const group = r[5] || "Umum";
         const shipmentType = r[6] || "";
         const customer = r[7] || "Customer Lain";
         const mulaiTime = r[8] || "";
-        const mulaiLoc = r[9] || "";
         const naikTime = r[10] || "";
-        const naikLoc = r[11] || "";
         const muatTime = r[12] || "";
-        const muatLoc = r[13] || "";
         const bongkarTime = r[14] || "";
-        const bongkarLoc = r[15] || "";
         const turunTime = r[16] || "";
-        const turunLoc = r[17] || "";
         const selesaiTime = r[18] || "";
-        const selesaiLoc = r[19] || "";
 
-        const completedStages = [mulaiTime, naikTime, muatTime, bongkarTime, turunTime, selesaiTime].filter(
-          (v) => Boolean(v && v.trim())
-        ).length;
+        if (!driver || driver.length < 2 || shipno.includes("Shipno") || driver === "Driver") continue;
+
+        const hasMulai = Boolean(mulaiTime && mulaiTime.trim());
+        const hasNaik = Boolean(naikTime && naikTime.trim());
+        const hasMuat = Boolean(muatTime && muatTime.trim());
+        const hasBongkar = Boolean(bongkarTime && bongkarTime.trim());
+        const hasTurun = Boolean(turunTime && turunTime.trim());
+        const hasSelesai = Boolean(selesaiTime && selesaiTime.trim());
+        const completedStages =
+          (hasMulai ? 1 : 0) +
+          (hasNaik ? 1 : 0) +
+          (hasMuat ? 1 : 0) +
+          (hasBongkar ? 1 : 0) +
+          (hasTurun ? 1 : 0) +
+          (hasSelesai ? 1 : 0);
 
         let scorePct = parsePct(r[20] || "");
         if (scorePct === null || (scorePct <= 0 && completedStages > 0)) {
@@ -2622,6 +2674,7 @@ export async function getMoboSummaryData(params: Record<string, any> = {}): Prom
         }
 
         const weekStr = r[21] || "1";
+        const weekNum = parseInt(weekStr, 10) || 1;
         const monthStr = r[22] || "Agustus";
         const yearStr = r[23] || "2026";
         const rawEntity = (r[24] || "").trim();
@@ -2632,41 +2685,79 @@ export async function getMoboSummaryData(params: Record<string, any> = {}): Prom
               ? "PETRA"
               : "PDT";
 
-        if (!driver || driver.length < 2 || shipno.includes("Shipno") || driver === "Driver") continue;
-
         if (yearStr) yearsSet.add(yearStr);
         if (monthStr) monthsSet.add(monthStr);
         if (entityStr) entitiesSet.add(entityStr);
         if (group && group !== "#N/A") groupsSet.add(group);
+        rawTotalRecords++;
 
-        parsedItems.push({
-          shipno,
-          dateStr,
-          id,
-          driver,
-          nopol,
-          group,
-          shipmentType,
-          customer,
-          mulaiTime,
-          mulaiLoc,
-          naikTime,
-          naikLoc,
-          muatTime,
-          muatLoc,
-          bongkarTime,
-          bongkarLoc,
-          turunTime,
-          turunLoc,
-          selesaiTime,
-          selesaiLoc,
-          scorePct,
-          weekStr,
-          monthStr,
-          yearStr,
-          entityStr
-        });
+        const yi = dictIdx(dicts.years, yearIdxMap, yearStr);
+        const mi = dictIdx(dicts.months, monthIdxMap, monthStr);
+        const ei = dictIdx(dicts.entities, entityIdxMap, entityStr);
+        const gi = dictIdx(dicts.groups, groupIdxMap, group);
+        const ci = dictIdx(dicts.customers, custIdxMap, customer);
+        const aggKey = `${yi}|${mi}|${ei}|${gi}|${weekNum}|${ci}|${id}|${driver}`;
+
+        let bucket = aggMap.get(aggKey);
+        if (!bucket) {
+          bucket = {
+            yi,
+            mi,
+            ei,
+            gi,
+            w: weekNum,
+            ci,
+            id,
+            driver,
+            cnt: 0,
+            scSum: 0,
+            m: 0,
+            n: 0,
+            mu: 0,
+            b: 0,
+            t: 0,
+            s: 0,
+            actCnt: 0,
+            ships: new Set<string>(),
+            nopols: new Set<string>()
+          };
+          aggMap.set(aggKey, bucket);
+        }
+
+        bucket.cnt += 1;
+        bucket.scSum += scorePct || 0;
+        if (hasMulai) bucket.m += 1;
+        if (hasNaik) bucket.n += 1;
+        if (hasMuat) bucket.mu += 1;
+        if (hasBongkar) bucket.b += 1;
+        if (hasTurun) bucket.t += 1;
+        if (hasSelesai) bucket.s += 1;
+        if (completedStages > 0) bucket.actCnt += 1;
+        if (shipno) bucket.ships.add(shipno);
+        if (nopol && nopol !== "-") bucket.nopols.add(nopol);
       }
+
+      const buckets = Array.from(aggMap.values()).map((b) => [
+        b.yi,
+        b.mi,
+        b.ei,
+        b.gi,
+        b.w,
+        b.ci,
+        b.id,
+        b.driver,
+        b.cnt,
+        Number(b.scSum.toFixed(2)),
+        b.m,
+        b.n,
+        b.mu,
+        b.b,
+        b.t,
+        b.s,
+        b.actCnt,
+        b.ships.size || b.cnt,
+        Array.from(b.nopols)
+      ]);
 
       const payload = {
         success: true,
@@ -2692,11 +2783,14 @@ export async function getMoboSummaryData(params: Record<string, any> = {}): Prom
           entities: ["Semua", ...Array.from(entitiesSet).sort()],
           groupDrivers: ["Semua", ...Array.from(groupsSet).sort()]
         },
-        rawTotalRecords: parsedItems.length,
-        items: parsedItems
+        rawTotalRecords,
+        compactSummary: {
+          dicts,
+          buckets
+        }
       };
 
-      if (parsedItems.length > 0) {
+      if (rawTotalRecords > 0) {
         moboSummaryCache = { timestamp: Date.now(), payload };
       }
 

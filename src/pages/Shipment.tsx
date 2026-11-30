@@ -16,6 +16,7 @@ import { cleanVehiclePlate, cleanDriver } from "../lib/sheetsEngine";
 import DetailListModal from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
 import { useRouteFreightMappings } from "../hooks/useRouteFreightMappings";
+import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 function CSStatusBadge({ status }: { status?: string }) {
   const val = (status || "WAITING CONFIRM").toUpperCase().trim();
@@ -1230,6 +1231,7 @@ export default function ShipmentPage() {
         )}
       </AnimatePresence>
 
+      <SyncCountdownFooter />
       </div>
 
       {/* Detail List Modal for KPI Clicks */}

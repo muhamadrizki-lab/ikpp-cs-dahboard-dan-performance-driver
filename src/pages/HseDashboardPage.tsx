@@ -51,7 +51,11 @@ import MasterDataPerformanceDriver from "./MasterDataPerformanceDriver";
 import MasterDataMoboActivity from "./MasterDataMoboActivity";
 import DatabasePage from "./Database";
 import { PANCARAN_LOGO_DATA_URL } from "../assets/logo";
-import { fetchJsonCached } from "../lib/clientCache";
+import {
+  SYNC_CYCLE_TRIGGER_EVENT,
+  fetchJsonCached,
+} from "../lib/clientCache";
+import SyncCountdownFooter, { SyncCountdownText } from "../components/SyncCountdownFooter";
 
 export interface GarageGroupMapping {
   garage: string;
@@ -113,7 +117,6 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
   const [isLoading, setIsLoading] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const [isRealtimeActive, setIsRealtimeActive] = useState<boolean>(true);
-  const [syncCountdown, setSyncCountdown] = useState<number>(900);
   const [sheetConnectionStatus, setSheetConnectionStatus] = useState<"connected" | "restricted" | "syncing">("connected");
   const spreadsheetUrl = "https://docs.google.com/spreadsheets/d/1cTLCFfLSKHkuNfkVtFp8d0_O_NcWz67HOazWFHUb3HM/edit?gid=2040949630#gid=2040949630";
 
@@ -1071,7 +1074,6 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
             second: "2-digit"
           })
         );
-        setSyncCountdown(900);
         if (data.masterDropdowns) {
           setMasterDropdowns(data.masterDropdowns);
         }
@@ -1112,33 +1114,19 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
     fetchDriverPerformance(true);
   }, []);
 
-  // Automatic background synchronization every 900 seconds / 15m (paused when hidden or idle >10m)
+  // Synchronized 15-minute background refresh via shared sync cycle
   useEffect(() => {
     if (!isRealtimeActive) return;
 
-    let lastActivityAt = Date.now();
-    const markActive = () => {
-      lastActivityAt = Date.now();
+    const onTrigger = (ev: Event) => {
+      const force = Boolean((ev as CustomEvent<{ forceRefresh?: boolean }>).detail?.forceRefresh);
+      if (typeof document !== "undefined" && document.hidden && !force) return;
+      fetchDriverPerformance(false, undefined, undefined, undefined, force);
     };
-    window.addEventListener("pointerdown", markActive, { passive: true });
-    window.addEventListener("keydown", markActive, { passive: true });
 
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (Date.now() - lastActivityAt > 10 * 60 * 1000) return;
-      setSyncCountdown((prev) => {
-        if (prev <= 60) {
-          fetchDriverPerformance(false);
-          return 900;
-        }
-        return prev - 60;
-      });
-    }, 60000);
-
+    window.addEventListener(SYNC_CYCLE_TRIGGER_EVENT, onTrigger);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("pointerdown", markActive);
-      window.removeEventListener("keydown", markActive);
+      window.removeEventListener(SYNC_CYCLE_TRIGGER_EVENT, onTrigger);
     };
   }, [isRealtimeActive]);
 
@@ -1307,7 +1295,7 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
 
                   <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-2xs">
                     <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                    <span>Auto-Sync: {isRealtimeActive ? `${syncCountdown}d` : "Jeda"}</span>
+                    <span>Auto-Sync: {isRealtimeActive ? <SyncCountdownText /> : "Jeda"}</span>
                     <button
                       onClick={() => setIsRealtimeActive(!isRealtimeActive)}
                       className="ml-1 text-[10px] uppercase font-bold text-blue-600 hover:underline cursor-pointer"
@@ -2669,10 +2657,11 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
             <MoboActivityMonitoring mode="daily" />
           </div>
         ) : activeTab === "database" ? (
-          <div className="flex flex-col flex-1 overflow-y-auto">
+          <div className="flex flex-col flex-1">
             <DatabasePage />
           </div>
         ) : null}
+        <SyncCountdownFooter className="mt-auto px-4 sm:px-5 pb-4" />
         {/* Master Dropdown & Parameter Sheet Modal (gid: 1611002980) */}
         {isMasterModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">

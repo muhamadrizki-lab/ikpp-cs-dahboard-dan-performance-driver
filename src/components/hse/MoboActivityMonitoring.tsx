@@ -27,7 +27,7 @@ import {
   ChevronRight as ChevronRightIcon
 } from "lucide-react";
 import * as XLSX from "xlsx";
-import { fetchJsonCached, setCachedJson } from "../../lib/clientCache";
+import { SYNC_CYCLE_TRIGGER_EVENT, fetchJsonCached, setCachedJson } from "../../lib/clientCache";
 
 import {
   ResponsiveContainer,
@@ -46,32 +46,92 @@ import {
   Area
 } from "recharts";
 
-interface RawMoboItem {
-  shipno: string;
-  dateStr: string;
+interface SummaryBucket {
+  yearStr: string;
+  monthStr: string;
+  entityStr: string;
+  group: string;
+  weekStr: string;
+  customer: string;
   id: string;
   driver: string;
-  nopol: string;
-  group: string;
-  shipmentType: string;
-  customer: string;
-  mulaiTime: string;
-  mulaiLoc: string;
-  naikTime: string;
-  naikLoc: string;
-  muatTime: string;
-  muatLoc: string;
-  bongkarTime: string;
-  bongkarLoc: string;
-  turunTime: string;
-  turunLoc: string;
-  selesaiTime: string;
-  selesaiLoc: string;
-  scorePct: number;
-  weekStr: string;
-  monthStr: string;
-  yearStr: string;
-  entityStr: string;
+  count: number;
+  scoreSum: number;
+  mulaiCnt: number;
+  naikCnt: number;
+  muatCnt: number;
+  bongkarCnt: number;
+  turunCnt: number;
+  selesaiCnt: number;
+  activeCount: number;
+  shipCount: number;
+  nopols: string[];
+}
+
+function decodeSummaryBuckets(data: any): SummaryBucket[] {
+  if (data?.compactSummary?.buckets && data?.compactSummary?.dicts) {
+    const { dicts, buckets } = data.compactSummary;
+    const years: string[] = dicts.years || [];
+    const months: string[] = dicts.months || [];
+    const entities: string[] = dicts.entities || [];
+    const groups: string[] = dicts.groups || [];
+    const customers: string[] = dicts.customers || [];
+    return (buckets as any[]).map((b) => ({
+      yearStr: years[b[0]] || "2026",
+      monthStr: months[b[1]] || "Agustus",
+      entityStr: entities[b[2]] || "PDT",
+      group: groups[b[3]] || "Umum",
+      weekStr: String(b[4] || 1),
+      customer: customers[b[5]] || "Customer Lain",
+      id: b[6] || "",
+      driver: b[7] || "",
+      count: Number(b[8]) || 0,
+      scoreSum: Number(b[9]) || 0,
+      mulaiCnt: Number(b[10]) || 0,
+      naikCnt: Number(b[11]) || 0,
+      muatCnt: Number(b[12]) || 0,
+      bongkarCnt: Number(b[13]) || 0,
+      turunCnt: Number(b[14]) || 0,
+      selesaiCnt: Number(b[15]) || 0,
+      activeCount: Number(b[16]) || 0,
+      shipCount: Number(b[17]) || 0,
+      nopols: Array.isArray(b[18]) ? b[18] : []
+    }));
+  }
+
+  if (Array.isArray(data?.items)) {
+    return data.items.map((r: any) => {
+      const m = r.mulaiTime ? 1 : 0;
+      const n = r.naikTime ? 1 : 0;
+      const mu = r.muatTime ? 1 : 0;
+      const b = r.bongkarTime ? 1 : 0;
+      const t = r.turunTime ? 1 : 0;
+      const s = r.selesaiTime ? 1 : 0;
+      return {
+        yearStr: r.yearStr || "2026",
+        monthStr: r.monthStr || "Agustus",
+        entityStr: r.entityStr || "PDT",
+        group: r.group || "Umum",
+        weekStr: String(r.weekStr || "1"),
+        customer: r.customer || "Customer Lain",
+        id: r.id || "",
+        driver: r.driver || "",
+        count: 1,
+        scoreSum: Number(r.scorePct) || 0,
+        mulaiCnt: m,
+        naikCnt: n,
+        muatCnt: mu,
+        bongkarCnt: b,
+        turunCnt: t,
+        selesaiCnt: s,
+        activeCount: m + n + mu + b + t + s > 0 ? 1 : 0,
+        shipCount: 1,
+        nopols: r.nopol && r.nopol !== "-" ? [r.nopol] : []
+      };
+    });
+  }
+
+  return [];
 }
 
 interface DailyMoboRecord {
@@ -176,7 +236,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
   // Live Sheet data state
   const [isLoading, setIsLoading] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState("");
-  const [rawItems, setRawItems] = useState<RawMoboItem[]>([]);
+  const [summaryBuckets, setSummaryBuckets] = useState<SummaryBucket[]>([]);
 
   // Daily Mobo Live Records
   const [dailyRecords, setDailyRecords] = useState<DailyMoboRecord[]>([]);
@@ -293,16 +353,19 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     setIsLoading(true);
     try {
       const url = `/api/sheets/mobo-summary${forceRefresh ? "?refresh=true" : ""}`;
-      const data = await fetchJsonCached<any>("mobo_summary:all", url, 900_000, forceRefresh);
-      if (data?.success && Array.isArray(data.items)) {
-        setRawItems(data.items);
-        setLastSyncTime(
-          new Date().toLocaleTimeString("id-ID", {
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit"
-          })
-        );
+      const data = await fetchJsonCached<any>("mobo_summary:compact_v1", url, 900_000, forceRefresh);
+      if (data?.success) {
+        const decoded = decodeSummaryBuckets(data);
+        if (decoded.length > 0 || Array.isArray(data.items) || data.compactSummary) {
+          setSummaryBuckets(decoded);
+          setLastSyncTime(
+            new Date().toLocaleTimeString("id-ID", {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit"
+            })
+          );
+        }
       }
     } catch (err) {
       console.error("Failed to fetch mobo summary data:", err);
@@ -354,44 +417,131 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     }
   }, [selectedDailyDate, mode]);
 
-  // Filter raw summary items dynamically by top header dropdowns
-  const filteredRawItems = useMemo(() => {
-    return rawItems.filter((item) => {
+  useEffect(() => {
+    const onTrigger = (ev: Event) => {
+      const force = Boolean((ev as CustomEvent<{ forceRefresh?: boolean }>).detail?.forceRefresh);
+      if (mode !== "daily") fetchSummaryData(force);
+      if (mode !== "summary") fetchDailyMoboData(force);
+    };
+    window.addEventListener(SYNC_CYCLE_TRIGGER_EVENT, onTrigger);
+    return () => window.removeEventListener(SYNC_CYCLE_TRIGGER_EVENT, onTrigger);
+  }, [mode, selectedDailyDate]);
+
+  // Filter summary buckets dynamically by top header dropdowns
+  const filteredBuckets = useMemo(() => {
+    return summaryBuckets.filter((item) => {
       const matchYear = !selectedYear || selectedYear === "Semua" || item.yearStr === selectedYear;
       const matchMonth = !selectedMonth || selectedMonth === "Semua" || item.monthStr === selectedMonth;
       const matchEntity = !selectedEntity || selectedEntity === "Semua" || item.entityStr === selectedEntity;
       const matchGroup = !selectedGroupDriver || selectedGroupDriver === "Semua" || item.group === selectedGroupDriver;
       return matchYear && matchMonth && matchEntity && matchGroup;
     });
-  }, [rawItems, selectedYear, selectedMonth, selectedEntity, selectedGroupDriver]);
+  }, [summaryBuckets, selectedYear, selectedMonth, selectedEntity, selectedGroupDriver]);
+
+  const filteredRecordCount = useMemo(() => {
+    let total = 0;
+    for (let i = 0; i < filteredBuckets.length; i++) {
+      total += filteredBuckets[i].count;
+    }
+    return total;
+  }, [filteredBuckets]);
+
+  // Top 5 KPI cards computed directly from filtered summary data (0 extra API calls)
+  const topSummaryKpi = useMemo(() => {
+    if (filteredBuckets.length === 0) {
+      if (summaryBuckets.length === 0) {
+        return dailySummaryKpi;
+      }
+      return {
+        totalDrivers: 0,
+        driverLogin: 0,
+        loginRate: "0.0% Driver Aktif Mobo",
+        p2hUnit: 0,
+        p2hDesc: "Unit Nopol Tercatat",
+        totalTrips: 0,
+        totalActivities: 0,
+        complianceRate: "0.0%",
+        complianceDesc: "Rata-rata Kelengkapan Tahapan Mobo"
+      };
+    }
+
+    const driverActiveMap = new Map<string, boolean>();
+    const uniqueNopols = new Set<string>();
+    let totalTrips = 0;
+    let totalActivities = 0;
+    let totalScoreSum = 0;
+    let totalRows = 0;
+
+    for (let i = 0; i < filteredBuckets.length; i++) {
+      const b = filteredBuckets[i];
+      const drvKey = b.id || b.driver;
+      if (drvKey) {
+        const prev = driverActiveMap.get(drvKey) || false;
+        driverActiveMap.set(drvKey, prev || b.activeCount > 0);
+      }
+      for (let j = 0; j < b.nopols.length; j++) {
+        uniqueNopols.add(b.nopols[j]);
+      }
+      totalTrips += b.shipCount;
+      totalActivities +=
+        b.mulaiCnt + b.naikCnt + b.muatCnt + b.bongkarCnt + b.turunCnt + b.selesaiCnt;
+      totalScoreSum += b.scoreSum;
+      totalRows += b.count;
+    }
+
+    const totalDrivers = driverActiveMap.size;
+    let driverLogin = 0;
+    for (const isActive of driverActiveMap.values()) {
+      if (isActive) driverLogin++;
+    }
+    const loginPct = totalDrivers > 0 ? ((driverLogin / totalDrivers) * 100).toFixed(1) : "0.0";
+    const avgScorePct = totalRows > 0 ? (totalScoreSum / totalRows).toFixed(1) : "0.0";
+
+    return {
+      totalDrivers,
+      driverLogin,
+      loginRate: `${loginPct}% Driver Aktif Mobo`,
+      p2hUnit: uniqueNopols.size,
+      p2hDesc: "Unit Nopol Tercatat",
+      totalTrips,
+      totalActivities,
+      complianceRate: `${avgScorePct}%`,
+      complianceDesc: "Rata-rata Kelengkapan Tahapan Mobo"
+    };
+  }, [filteredBuckets, summaryBuckets.length, dailySummaryKpi]);
 
   // Summary Chart Computations
   const retentionVsEntityData = useMemo(() => {
-    if (rawItems.length === 0) return fallbackRetentionEntity;
+    if (summaryBuckets.length === 0) return fallbackRetentionEntity;
 
-    const baseForEntity = rawItems.filter((item) => {
+    let pdtSum = 0, pdtCnt = 0;
+    let petraSum = 0, petraCnt = 0;
+
+    for (let i = 0; i < summaryBuckets.length; i++) {
+      const item = summaryBuckets[i];
       const matchYear = !selectedYear || selectedYear === "Semua" || item.yearStr === selectedYear;
       const matchMonth = !selectedMonth || selectedMonth === "Semua" || item.monthStr === selectedMonth;
-      return matchYear && matchMonth;
-    });
-
-    const pdtScores = baseForEntity.filter((i) => i.entityStr === "PDT").map((i) => i.scorePct);
-    const petraScores = baseForEntity.filter((i) => i.entityStr === "PETRA").map((i) => i.scorePct);
-
-    const avgPdt = pdtScores.length > 0 ? Math.round(pdtScores.reduce((a, b) => a + b, 0) / pdtScores.length) : 0;
-    const avgPetra = petraScores.length > 0 ? Math.round(petraScores.reduce((a, b) => a + b, 0) / petraScores.length) : 0;
+      if (!matchYear || !matchMonth) continue;
+      if (item.entityStr === "PDT") {
+        pdtSum += item.scoreSum;
+        pdtCnt += item.count;
+      } else if (item.entityStr === "PETRA") {
+        petraSum += item.scoreSum;
+        petraCnt += item.count;
+      }
+    }
 
     return [
-      { entity: "PDT", retention: avgPdt },
-      { entity: "PETRA", retention: avgPetra }
+      { entity: "PDT", retention: pdtCnt > 0 ? Math.round(pdtSum / pdtCnt) : 0 },
+      { entity: "PETRA", retention: petraCnt > 0 ? Math.round(petraSum / petraCnt) : 0 }
     ];
-  }, [rawItems, selectedYear, selectedMonth]);
+  }, [summaryBuckets, selectedYear, selectedMonth]);
 
   const customerVsRetentionData = useMemo(() => {
-    if (filteredRawItems.length === 0) return fallbackCustomerRetention;
+    if (filteredBuckets.length === 0) return fallbackCustomerRetention;
 
     const customerMap: Record<string, { totalScore: number; count: number }> = {};
-    filteredRawItems.forEach((item) => {
+    filteredBuckets.forEach((item) => {
       let custName = (item.customer || "").trim();
       if (!custName) return;
 
@@ -402,37 +552,42 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
       });
 
       if (!customerMap[custName]) customerMap[custName] = { totalScore: 0, count: 0 };
-      customerMap[custName].totalScore += item.scorePct;
-      customerMap[custName].count += 1;
+      customerMap[custName].totalScore += item.scoreSum;
+      customerMap[custName].count += item.count;
     });
 
     const res = Object.entries(customerMap).map(([name, data]) => ({
       name,
-      retention: Math.round(data.totalScore / data.count)
+      retention: data.count > 0 ? Math.round(data.totalScore / data.count) : 0
     }));
 
     return res.length > 0 ? res.slice(0, 8) : fallbackCustomerRetention;
-  }, [filteredRawItems]);
+  }, [filteredBuckets]);
 
   const shipmentVsRetentionData = useMemo(() => {
-    if (rawItems.length === 0) return fallbackShipmentVsRetention;
+    if (summaryBuckets.length === 0) return fallbackShipmentVsRetention;
 
     const monthOrder = [
       "Januari", "Februari", "Maret", "April", "Mei", "Juni",
       "Juli", "Agustus", "September", "Oktober", "November", "Desember"
     ];
 
-    const baseForMonth = rawItems.filter((item) => {
+    const monthAgg: Record<string, { count: number; scoreSum: number }> = {};
+    for (let i = 0; i < summaryBuckets.length; i++) {
+      const item = summaryBuckets[i];
       const matchYear = !selectedYear || selectedYear === "Semua" || item.yearStr === selectedYear;
       const matchEntity = !selectedEntity || selectedEntity === "Semua" || item.entityStr === selectedEntity;
       const matchGroup = !selectedGroupDriver || selectedGroupDriver === "Semua" || item.group === selectedGroupDriver;
-      return matchYear && matchEntity && matchGroup;
-    });
+      if (!matchYear || !matchEntity || !matchGroup) continue;
+      if (!monthAgg[item.monthStr]) monthAgg[item.monthStr] = { count: 0, scoreSum: 0 };
+      monthAgg[item.monthStr].count += item.count;
+      monthAgg[item.monthStr].scoreSum += item.scoreSum;
+    }
 
     return monthOrder.map((m) => {
-      const mItems = baseForMonth.filter((i) => i.monthStr === m);
-      const count = mItems.length;
-      const avgScore = count > 0 ? Number((mItems.reduce((a, b) => a + b.scorePct, 0) / count).toFixed(2)) : 0;
+      const agg = monthAgg[m];
+      const count = agg?.count || 0;
+      const avgScore = count > 0 ? Number((agg.scoreSum / count).toFixed(2)) : 0;
 
       return {
         month: m,
@@ -440,10 +595,10 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
         retention: count > 0 ? avgScore : (fallbackShipmentVsRetention.find(f => f.month === m)?.retention || 0)
       };
     });
-  }, [rawItems, selectedYear, selectedEntity, selectedGroupDriver]);
+  }, [summaryBuckets, selectedYear, selectedEntity, selectedGroupDriver]);
 
   const weeklyImplementationData = useMemo(() => {
-    if (filteredRawItems.length === 0) return fallbackWeeklyImplementation;
+    if (filteredBuckets.length === 0) return fallbackWeeklyImplementation;
 
     const weekMap: Record<string, { totalScore: number; count: number }> = {
       "Week1": { totalScore: 0, count: 0 },
@@ -453,11 +608,11 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
       "Week5": { totalScore: 0, count: 0 }
     };
 
-    filteredRawItems.forEach((i) => {
+    filteredBuckets.forEach((i) => {
       const wKey = `Week${i.weekStr || "1"}`;
       if (weekMap[wKey]) {
-        weekMap[wKey].totalScore += i.scorePct;
-        weekMap[wKey].count += 1;
+        weekMap[wKey].totalScore += i.scoreSum;
+        weekMap[wKey].count += i.count;
       }
     });
 
@@ -465,17 +620,17 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
       week,
       retention: d.count > 0 ? Number((d.totalScore / d.count).toFixed(2)) : (fallbackWeeklyImplementation.find(f => f.week === week)?.retention || 0)
     }));
-  }, [filteredRawItems]);
+  }, [filteredBuckets]);
 
   const treatmentChartData = useMemo(() => {
-    if (filteredRawItems.length === 0) return fallbackTreatmentData;
+    if (filteredBuckets.length === 0) return fallbackTreatmentData;
 
     const driverMap: Record<string, { sum: number; count: number }> = {};
-    filteredRawItems.forEach((i) => {
+    filteredBuckets.forEach((i) => {
       const key = i.id || i.driver;
       if (!driverMap[key]) driverMap[key] = { sum: 0, count: 0 };
-      driverMap[key].sum += i.scorePct;
-      driverMap[key].count += 1;
+      driverMap[key].sum += i.scoreSum;
+      driverMap[key].count += i.count;
     });
 
     const drivers = Object.values(driverMap);
@@ -486,7 +641,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     let trainingCount = 0;
 
     drivers.forEach((d) => {
-      const avgRet = d.sum / d.count;
+      const avgRet = d.count > 0 ? d.sum / d.count : 0;
       if (avgRet >= 85) goodCount++;
       else if (avgRet >= 70) nudgingCount++;
       else if (avgRet >= 50) coachingCount++;
@@ -499,21 +654,21 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
       { name: "Coaching", val: Number(((coachingCount / total) * 100).toFixed(2)), color: "#eab308" },
       { name: "Training", val: Number(((trainingCount / total) * 100).toFixed(2)), color: "#ef4444" }
     ];
-  }, [filteredRawItems]);
+  }, [filteredBuckets]);
 
   const activitiesChartData = useMemo(() => {
-    if (filteredRawItems.length === 0) return fallbackActivitiesData;
+    if (filteredBuckets.length === 0 || filteredRecordCount === 0) return fallbackActivitiesData;
 
-    const total = filteredRawItems.length;
+    const total = filteredRecordCount;
     let mulai = 0, naik = 0, muat = 0, bongkar = 0, turun = 0, selesai = 0;
 
-    filteredRawItems.forEach((i) => {
-      if (i.mulaiTime) mulai++;
-      if (i.naikTime) naik++;
-      if (i.muatTime) muat++;
-      if (i.bongkarTime) bongkar++;
-      if (i.turunTime) turun++;
-      if (i.selesaiTime) selesai++;
+    filteredBuckets.forEach((i) => {
+      mulai += i.mulaiCnt;
+      naik += i.naikCnt;
+      muat += i.muatCnt;
+      bongkar += i.bongkarCnt;
+      turun += i.turunCnt;
+      selesai += i.selesaiCnt;
     });
 
     return [
@@ -524,10 +679,10 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
       { name: "Turun Container", val: Number(((turun / total) * 100).toFixed(2)) },
       { name: "Selesai Penugasan", val: Number(((selesai / total) * 100).toFixed(2)) }
     ];
-  }, [filteredRawItems]);
+  }, [filteredBuckets, filteredRecordCount]);
 
   const treatmentTableRecords = useMemo(() => {
-    if (filteredRawItems.length === 0) {
+    if (filteredBuckets.length === 0) {
       if (selectedTreatmentFilter && selectedTreatmentFilter !== "Semua") {
         return fallbackTreatmentTable
           .filter((r) => r.treatment.toLowerCase() === selectedTreatmentFilter.toLowerCase())
@@ -537,7 +692,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     }
 
     const driverMap: Record<string, { id: string; name: string; group: string; jmlShipment: number; totalScore: number }> = {};
-    filteredRawItems.forEach((i) => {
+    filteredBuckets.forEach((i) => {
       const key = i.id || i.driver;
       if (!driverMap[key]) {
         driverMap[key] = {
@@ -548,12 +703,12 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
           totalScore: 0
         };
       }
-      driverMap[key].jmlShipment += 1;
-      driverMap[key].totalScore += i.scorePct;
+      driverMap[key].jmlShipment += i.count;
+      driverMap[key].totalScore += i.scoreSum;
     });
 
     const rows = Object.values(driverMap).map((d) => {
-      const avgRet = Number((d.totalScore / d.jmlShipment).toFixed(2));
+      const avgRet = d.jmlShipment > 0 ? Number((d.totalScore / d.jmlShipment).toFixed(2)) : 0;
       let trt = "Good Performance";
       if (avgRet < 50) trt = "Training";
       else if (avgRet < 70) trt = "Coaching";
@@ -577,24 +732,24 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
 
     rows.sort((a, b) => a.retention - b.retention);
     return rows;
-  }, [filteredRawItems, selectedTreatmentFilter]);
+  }, [filteredBuckets, selectedTreatmentFilter]);
 
   // Dynamic filter dropdown options from live data
   const summaryYears = useMemo(() => {
     const set = new Set<string>(["2026", "2025", "2024"]);
-    rawItems.forEach((i) => {
+    summaryBuckets.forEach((i) => {
       if (i.yearStr && i.yearStr !== "#N/A") set.add(i.yearStr);
     });
     return Array.from(set).sort().reverse();
-  }, [rawItems]);
+  }, [summaryBuckets]);
 
   const summaryGroups = useMemo(() => {
     const set = new Set<string>(["Yusen", "BDP", "KALOG", "PDT Reguler"]);
-    rawItems.forEach((i) => {
+    summaryBuckets.forEach((i) => {
       if (i.group && i.group !== "#N/A" && i.group !== "-") set.add(i.group);
     });
     return Array.from(set).sort();
-  }, [rawItems]);
+  }, [summaryBuckets]);
 
   const dailyEntities = useMemo(() => {
     const set = new Set<string>(["PDT", "PETRA"]);
@@ -755,7 +910,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
             )}
             <button
               onClick={() => {
-                fetchDailyMoboData(true);
+                if (mode !== "summary") fetchDailyMoboData(true);
                 if (mode !== "daily") fetchSummaryData(true);
               }}
               disabled={isLoading}
@@ -792,10 +947,10 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
             <UserCheckIcon className="w-4 h-4 text-blue-500" />
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">
-            {dailySummaryKpi.driverLogin} <span className="text-xs font-normal text-slate-400">/ {dailySummaryKpi.totalDrivers}</span>
+            {topSummaryKpi.driverLogin.toLocaleString("id-ID")} <span className="text-xs font-normal text-slate-400">/ {topSummaryKpi.totalDrivers.toLocaleString("id-ID")}</span>
           </div>
           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
-            {dailySummaryKpi.loginRate}
+            {topSummaryKpi.loginRate}
           </div>
         </div>
 
@@ -805,7 +960,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
             <NavigationIcon className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">
-            {dailySummaryKpi.totalTrips} <span className="text-xs font-normal text-slate-400">Shipment</span>
+            {topSummaryKpi.totalTrips.toLocaleString("id-ID")} <span className="text-xs font-normal text-slate-400">Shipment</span>
           </div>
           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
             Rute & SPK Terverifikasi
@@ -818,10 +973,10 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
             <TruckIcon className="w-4 h-4 text-indigo-500" />
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">
-            {dailySummaryKpi.p2hUnit} <span className="text-xs font-normal text-slate-400">Unit Nopol</span>
+            {topSummaryKpi.p2hUnit.toLocaleString("id-ID")} <span className="text-xs font-normal text-slate-400">Unit Nopol</span>
           </div>
           <div className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold mt-0.5">
-            {dailySummaryKpi.p2hDesc}
+            {topSummaryKpi.p2hDesc}
           </div>
         </div>
 
@@ -831,7 +986,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
             <ActivityIcon className="w-4 h-4 text-amber-500" />
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">
-            {dailySummaryKpi.totalActivities.toLocaleString("id-ID")}
+            {topSummaryKpi.totalActivities.toLocaleString("id-ID")}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
             Mulai, Muat, Bongkar, Parkir
@@ -844,10 +999,10 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
             <ShieldCheckIcon className="w-4 h-4 text-rose-500" />
           </div>
           <div className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1.5 tabular-nums">
-            {dailySummaryKpi.complianceRate}
+            {topSummaryKpi.complianceRate}
           </div>
           <div className="text-[10px] text-slate-400 font-semibold mt-0.5">
-            {dailySummaryKpi.complianceDesc}
+            {topSummaryKpi.complianceDesc}
           </div>
         </div>
       </div>
@@ -868,7 +1023,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
               </h3>
             </div>
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-              Filtered Data: <strong className="text-slate-800 dark:text-white">{filteredRawItems.length}</strong> records
+              Filtered Data: <strong className="text-slate-800 dark:text-white">{filteredRecordCount.toLocaleString("id-ID")}</strong> records
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1336,7 +1491,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
 
           <div className="p-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 text-xs text-slate-500 font-medium flex items-center justify-between">
             <span>Menampilkan <strong>{treatmentTableRecords.length}</strong> driver berdasarkan filter {selectedTreatmentFilter}</span>
-            <span className="tabular-nums">Total Record Terverifikasi: <strong className="text-slate-700 dark:text-slate-200">{filteredRawItems.length}</strong></span>
+            <span className="tabular-nums">Total Record Terverifikasi: <strong className="text-slate-700 dark:text-slate-200">{filteredRecordCount.toLocaleString("id-ID")}</strong></span>
           </div>
         </div>
       </div>
