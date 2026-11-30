@@ -28,6 +28,7 @@ import {
   getPortalAuthStatus,
   getPortalSession,
   loginPortalUser,
+  logoutPortalSession,
   managePortalUserPassword
 } from "./server/portalAuth.ts";
 
@@ -1618,17 +1619,22 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   });
 
   app.post("/api/auth/claim-admin", (req, res) => {
-    const result = claimInitialAdmin(req.body || {});
+    const result = claimInitialAdmin(req.body || {}, req, res);
     return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 
   app.post("/api/auth/login", (req, res) => {
-    const result = loginPortalUser(req.body || {});
+    const result = loginPortalUser(req.body || {}, req, res);
     return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 
   app.get("/api/auth/session", (req, res) => {
     const result = getPortalSession(req);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    const result = logoutPortalSession(req, res);
     return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 

@@ -27,6 +27,7 @@ import {
   getPortalAuthStatus,
   getPortalSession,
   loginPortalUser,
+  logoutPortalSession,
   managePortalUserPassword
 } from "../server/portalAuth.js";
 import {
@@ -649,17 +650,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (routePath === "/api/auth/claim-admin") {
-      const result = claimInitialAdmin(params);
+      const result = claimInitialAdmin(params, req, res);
       return sendJsonResponse(res, result.statusCode, result.payload, 0);
     }
 
     if (routePath === "/api/auth/login") {
-      const result = loginPortalUser(params);
+      const result = loginPortalUser(params, req, res);
       return sendJsonResponse(res, result.statusCode, result.payload, 0);
     }
 
     if (routePath === "/api/auth/session") {
       const result = getPortalSession(req);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/logout") {
+      const result = logoutPortalSession(req, res);
       return sendJsonResponse(res, result.statusCode, result.payload, 0);
     }
 

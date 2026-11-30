@@ -299,6 +299,50 @@ export async function fetchPortalAuthStatus(): Promise<PortalAuthStatusResponse 
   }
 }
 
+export async function fetchCurrentPortalSession(): Promise<{
+  authenticated: boolean;
+  user?: UserAccount;
+  sessionSecretConfigured?: boolean;
+}> {
+  try {
+    const res = await fetch("/api/auth/session", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return { authenticated: false };
+    }
+    const json = await res.json().catch(() => null);
+    if (!json?.success || !json?.user) {
+      return { authenticated: false };
+    }
+    const safeUser = sanitizeUserForSession(json.user as UserAccount);
+    upsertUserMetadata(safeUser);
+    return {
+      authenticated: true,
+      user: safeUser,
+      sessionSecretConfigured: Boolean(json.sessionSecretConfigured),
+    };
+  } catch {
+    return { authenticated: false };
+  }
+}
+
+export async function logoutPortalAccount(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      cache: "no-store",
+    });
+  } catch {
+    // Ignore network errors on logout
+  }
+}
+
 export async function claimInitialAdminAccount(data: {
   email: string;
   password: string;
@@ -317,7 +361,11 @@ export async function claimInitialAdminAccount(data: {
   try {
     const res = await fetch("/api/auth/claim-admin", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
       cache: "no-store",
       body: JSON.stringify(data),
     });
@@ -355,14 +403,18 @@ export async function syncServerUserPassword(
     department?: string;
   }
 ): Promise<{ success: boolean; message?: string }> {
-  if (!token) return { success: false };
   try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     const res = await fetch("/api/auth/manage-user", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
+      credentials: "same-origin",
+      headers,
       cache: "no-store",
       body: JSON.stringify(data),
     });
@@ -412,7 +464,11 @@ export async function authenticateUser(
   try {
     const res = await fetch("/api/auth/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
       cache: "no-store",
       body: JSON.stringify({ email: cleanEmail, password, portal }),
     });

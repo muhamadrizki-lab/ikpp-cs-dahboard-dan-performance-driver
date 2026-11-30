@@ -24,6 +24,7 @@ interface ClaimedAccountRecord {
 }
 
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const PORTAL_SESSION_COOKIE = "pancaran_portal_session";
 const g = globalThis as any;
 
 function getSessionSecret(): Buffer {
@@ -31,10 +32,93 @@ function getSessionSecret(): Buffer {
   if (envSecret) {
     return crypto.createHash("sha256").update(envSecret).digest();
   }
+  const fallbackEnvSeed =
+    (process.env.PORTAL_ADMIN_PASSWORD || "").trim() ||
+    (process.env.PORTAL_CS_PASSWORD || "").trim() ||
+    (process.env.PANCARAN_ASSET_PASSWORD || "").trim();
+  if (fallbackEnvSeed) {
+    return crypto
+      .createHmac("sha256", "pancaran-portal-session-key-v1")
+      .update(fallbackEnvSeed)
+      .digest();
+  }
   if (!g.__pancaranPortalSessionSecret) {
     g.__pancaranPortalSessionSecret = crypto.randomBytes(32);
   }
   return g.__pancaranPortalSessionSecret;
+}
+
+function parseCookiesFromHeader(cookieHeader?: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader || typeof cookieHeader !== "string") return result;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) result[k] = v;
+  }
+  return result;
+}
+
+function isHttpsRequest(req?: any): boolean {
+  const xfProto = String(req?.headers?.["x-forwarded-proto"] || "").toLowerCase();
+  return (
+    xfProto.includes("https") ||
+    req?.protocol === "https" ||
+    Boolean(process.env.VERCEL)
+  );
+}
+
+export function setPortalSessionCookie(res: any, token: string | null, req?: any): void {
+  if (typeof res?.setHeader !== "function") return;
+  const isHttps = isHttpsRequest(req);
+  const sameSiteAttr = isHttps ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax";
+  const existing = res.getHeader?.("Set-Cookie");
+  const existingArr = Array.isArray(existing) ? existing : existing ? [String(existing)] : [];
+
+  const cookieStr = token
+    ? `${PORTAL_SESSION_COOKIE}=${token}; Path=/; HttpOnly; Max-Age=${Math.floor(TOKEN_TTL_MS / 1000)}; ${sameSiteAttr}`
+    : `${PORTAL_SESSION_COOKIE}=; Path=/; HttpOnly; Max-Age=0; ${sameSiteAttr}`;
+
+  res.setHeader("Set-Cookie", [...existingArr, cookieStr]);
+}
+
+function isTrustedCookiePostOrigin(req: any): boolean {
+  const authHeader =
+    (typeof req?.headers?.authorization === "string" && req.headers.authorization) ||
+    (typeof req?.headers?.Authorization === "string" && req.headers.Authorization) ||
+    "";
+  if (authHeader.startsWith("Bearer ")) {
+    return true;
+  }
+
+  const originHeader = typeof req?.headers?.origin === "string" ? req.headers.origin.trim() : "";
+  const xfHost = typeof req?.headers?.["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"] : "";
+  const hostHeader = (xfHost || (typeof req?.headers?.host === "string" ? req.headers.host : ""))
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+
+  if (originHeader) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      if (hostHeader && originHost !== hostHeader) {
+        return false;
+      }
+      if (hostHeader && originHost === hostHeader) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  const xRequestedWith =
+    typeof req?.headers?.["x-requested-with"] === "string"
+      ? req.headers["x-requested-with"].trim()
+      : "";
+  return Boolean(xRequestedWith);
 }
 
 function getClaimedAdmin(): ClaimedAccountRecord | null {
@@ -140,8 +224,14 @@ export function verifyPortalBearerToken(req: any): PortalUserPayload | null {
     (typeof req?.headers?.authorization === "string" && req.headers.authorization) ||
     (typeof req?.headers?.Authorization === "string" && req.headers.Authorization) ||
     "";
-  if (!authHeader.startsWith("Bearer ")) return null;
-  const token = authHeader.slice(7).trim();
+  let token = "";
+  if (authHeader.startsWith("Bearer ")) {
+    token = authHeader.slice(7).trim();
+  } else {
+    const cookies = parseCookiesFromHeader(req?.headers?.cookie);
+    token = (cookies[PORTAL_SESSION_COOKIE] || "").trim();
+  }
+  if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
 
@@ -208,7 +298,7 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-export function claimInitialAdmin(params: Record<string, any>) {
+export function claimInitialAdmin(params: Record<string, any>, req?: any, res?: any) {
   if (isEnvAdminConfigured() || getClaimedAdmin()) {
     return {
       statusCode: 409,
@@ -321,12 +411,17 @@ export function claimInitialAdmin(params: Record<string, any>) {
     authSource: "server",
   };
 
+  const token = signSessionToken(user);
+  if (res) {
+    setPortalSessionCookie(res, token, req);
+  }
+
   return {
     statusCode: 201,
     payload: {
       success: true,
       user,
-      token: signSessionToken(user),
+      token,
       sessionSecretConfigured: isSessionSecretConfigured(),
       csActivated: Boolean(csRecord || isEnvCsConfigured()),
     },
@@ -334,6 +429,16 @@ export function claimInitialAdmin(params: Record<string, any>) {
 }
 
 export function managePortalUserPassword(req: any, params: Record<string, any>) {
+  if (!isTrustedCookiePostOrigin(req)) {
+    return {
+      statusCode: 403,
+      payload: {
+        success: false,
+        code: "FORBIDDEN_ORIGIN",
+        message: "Permintaan ditolak karena origin tidak valid.",
+      },
+    };
+  }
   const caller = verifyPortalBearerToken(req);
   if (!caller || caller.role !== "Super Admin") {
     return {
@@ -532,7 +637,7 @@ function getServerConfiguredAccounts(): ConfiguredAccount[] {
   return accounts;
 }
 
-export function loginPortalUser(params: Record<string, any>) {
+export function loginPortalUser(params: Record<string, any>, req?: any, res?: any) {
   const email = typeof params.email === "string" ? params.email.trim().toLowerCase() : "";
   const password = typeof params.password === "string" ? params.password : "";
   const portal =
@@ -628,12 +733,17 @@ export function loginPortalUser(params: Record<string, any>) {
     authSource: "server",
   };
 
+  const token = signSessionToken(user);
+  if (res) {
+    setPortalSessionCookie(res, token, req);
+  }
+
   return {
     statusCode: 200,
     payload: {
       success: true,
       user,
-      token: signSessionToken(user),
+      token,
       sessionSecretConfigured: isSessionSecretConfigured(),
     },
   };
@@ -656,6 +766,27 @@ export function getPortalSession(req: any) {
     payload: {
       success: true,
       user,
+      sessionSecretConfigured: isSessionSecretConfigured(),
+    },
+  };
+}
+
+export function logoutPortalSession(req: any, res: any) {
+  if (!isTrustedCookiePostOrigin(req)) {
+    return {
+      statusCode: 403,
+      payload: {
+        success: false,
+        code: "FORBIDDEN_ORIGIN",
+        message: "Permintaan logout ditolak.",
+      },
+    };
+  }
+  setPortalSessionCookie(res, null, req);
+  return {
+    statusCode: 200,
+    payload: {
+      success: true,
     },
   };
 }

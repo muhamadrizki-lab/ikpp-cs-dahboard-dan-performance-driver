@@ -14,11 +14,30 @@ import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import ModuleSelectionPage from "./pages/ModuleSelectionPage";
 import { UserAccount } from "./types";
-import { getUsers, isDigitalSolutionUser, isCsUser, isAuthorizedDashboardUser } from "./lib/userStore";
+import {
+  fetchCurrentPortalSession,
+  getUsers,
+  isAuthorizedDashboardUser,
+  isCsUser,
+  isDigitalSolutionUser,
+  logoutPortalAccount,
+} from "./lib/userStore";
 
 const LEGACY_SESSION_USER_KEY = "pancaran_logged_in_user_v1";
 const SESSION_TAB_KEY = "pancaran_active_tab_v1";
 const SESSION_MODULE_KEY = "pancaran_selected_module_v1";
+const SESSION_VIEW_KEY = "pancaran_active_view_v1";
+
+const VALID_TABS: TabType[] = [
+  "overview",
+  "hse_dashboard",
+  "logistik_pro",
+  "order",
+  "availability",
+  "shipment",
+  "user_approval",
+  "master_lookup",
+];
 
 export { isDigitalSolutionUser, isCsUser, isAuthorizedDashboardUser };
 
@@ -27,9 +46,15 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [sessionSecretConfigured, setSessionSecretConfigured] = useState<boolean>(false);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
 
   // Selected Dashboard Module ('ikpp' | 'hse' | null)
-  const [selectedModule, setSelectedModule] = useState<"ikpp" | "hse" | null>("ikpp");
+  const [selectedModule, setSelectedModule] = useState<"ikpp" | "hse" | null>(() => {
+    if (typeof window === "undefined") return "ikpp";
+    const saved = localStorage.getItem(SESSION_MODULE_KEY);
+    if (saved === "hse" || saved === "ikpp") return saved;
+    return "ikpp";
+  });
 
   // Navigation View State ('landing' | 'login' | 'module_select' | 'dashboard')
   const [view, setView] = useState<"landing" | "login" | "module_select" | "dashboard">("landing");
@@ -40,7 +65,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (typeof window === "undefined") return "overview";
     const savedTab = localStorage.getItem(SESSION_TAB_KEY) as TabType;
-    return savedTab || "overview";
+    return VALID_TABS.includes(savedTab) ? savedTab : "overview";
   });
 
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
@@ -48,15 +73,67 @@ export default function App() {
   // Filter deep-linking state from Overview cards to Order page
   const [initialOrderFilter, setInitialOrderFilter] = useState<string | undefined>(undefined);
 
-  // Clear any legacy localStorage session keys on startup
+  // Restore server-verified HttpOnly session on startup/reload and keep dashboard view
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined") {
+      setIsRestoringSession(false);
+      return;
+    }
     try {
       localStorage.removeItem(LEGACY_SESSION_USER_KEY);
       sessionStorage.removeItem(LEGACY_SESSION_USER_KEY);
     } catch {
       // Ignore storage errors
     }
+
+    let active = true;
+    fetchCurrentPortalSession()
+      .then((res) => {
+        if (!active) return;
+        const restoredUser = res.authenticated && res.user ? res.user : null;
+        if (!restoredUser || !isAuthorizedDashboardUser(restoredUser)) {
+          return;
+        }
+
+        setCurrentUser(restoredUser);
+        setSessionSecretConfigured(Boolean(res.sessionSecretConfigured));
+
+        const savedView = localStorage.getItem(SESSION_VIEW_KEY);
+        const savedMod = localStorage.getItem(SESSION_MODULE_KEY);
+
+        if (isCsUser(restoredUser)) {
+          setSelectedModule("ikpp");
+          localStorage.setItem(SESSION_MODULE_KEY, "ikpp");
+          localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
+          setView("dashboard");
+        } else if (isDigitalSolutionUser(restoredUser)) {
+          if (savedView === "module_select") {
+            setSelectedModule(null);
+            localStorage.removeItem(SESSION_MODULE_KEY);
+            setView("module_select");
+          } else {
+            const targetMod = savedMod === "hse" ? "hse" : "ikpp";
+            setSelectedModule(targetMod);
+            localStorage.setItem(SESSION_MODULE_KEY, targetMod);
+            localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
+            setView("dashboard");
+          }
+        } else {
+          setSelectedModule("ikpp");
+          localStorage.setItem(SESSION_MODULE_KEY, "ikpp");
+          localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
+          setView("dashboard");
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsRestoringSession(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Persist current active tab when inside dashboard
@@ -72,6 +149,7 @@ export default function App() {
       if (view === "module_select") {
         setSelectedModule("ikpp");
         localStorage.setItem(SESSION_MODULE_KEY, "ikpp");
+        localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
         setView("dashboard");
       }
       if (selectedModule === "hse") {
@@ -80,27 +158,6 @@ export default function App() {
       }
     }
   }, [view, currentUser, selectedModule]);
-
-  // Verify Bearer token session with server when durable session secret is configured
-  useEffect(() => {
-    if (!authToken || !sessionSecretConfigured) return;
-    let active = true;
-    fetch("/api/auth/session", {
-      headers: { Authorization: `Bearer ${authToken}` },
-      cache: "no-store",
-    })
-      .then((r) => {
-        if (active && r.status === 401) {
-          handleSignOut();
-        }
-      })
-      .catch(() => {
-        // Ignore transient network checks while active
-      });
-    return () => {
-      active = false;
-    };
-  }, [authToken, sessionSecretConfigured]);
 
   // Sync latest user status from userStore for local accounts
   useEffect(() => {
@@ -136,12 +193,14 @@ export default function App() {
         // Akun CS: LANGSUNG MASUK DASHBOARD IKPP, TIDAK ADA TAMPILAN PILIH MENU IKPP ATAU HSE!
         setSelectedModule("ikpp");
         localStorage.setItem(SESSION_MODULE_KEY, "ikpp");
+        localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
         setActiveTab("overview");
         localStorage.setItem(SESSION_TAB_KEY, "overview");
         setView("dashboard");
       } else if (isDigitalSolutionUser(user)) {
         // Digital Solution user: show dedicated choice menu (Module Selection)
         localStorage.removeItem(SESSION_MODULE_KEY);
+        localStorage.setItem(SESSION_VIEW_KEY, "module_select");
         localStorage.setItem(SESSION_TAB_KEY, "overview");
         setSelectedModule(null);
         setView("module_select");
@@ -149,6 +208,7 @@ export default function App() {
         // Default to IKPP dashboard directly
         setSelectedModule("ikpp");
         localStorage.setItem(SESSION_MODULE_KEY, "ikpp");
+        localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
         setActiveTab("overview");
         localStorage.setItem(SESSION_TAB_KEY, "overview");
         setView("dashboard");
@@ -163,6 +223,7 @@ export default function App() {
     if (isCsUser(currentUser)) {
       setSelectedModule("ikpp");
       localStorage.setItem(SESSION_MODULE_KEY, "ikpp");
+      localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
       setActiveTab("overview");
       localStorage.setItem(SESSION_TAB_KEY, "overview");
       setView("dashboard");
@@ -170,6 +231,7 @@ export default function App() {
     }
     setSelectedModule(module);
     localStorage.setItem(SESSION_MODULE_KEY, module);
+    localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
     if (module === "ikpp") {
       setActiveTab("overview");
       localStorage.setItem(SESSION_TAB_KEY, "overview");
@@ -183,21 +245,25 @@ export default function App() {
   const handleOpenModuleSelect = () => {
     if (!isDigitalSolutionUser(currentUser)) {
       setSelectedModule("ikpp");
+      localStorage.setItem(SESSION_VIEW_KEY, "dashboard");
       setView("dashboard");
       return;
     }
     localStorage.removeItem(SESSION_MODULE_KEY);
+    localStorage.setItem(SESSION_VIEW_KEY, "module_select");
     setSelectedModule(null);
     setView("module_select");
   };
 
   const handleSignOut = () => {
+    void logoutPortalAccount();
     setCurrentUser(null);
     setAuthToken(null);
     setSessionSecretConfigured(false);
     localStorage.removeItem(LEGACY_SESSION_USER_KEY);
     localStorage.removeItem(SESSION_TAB_KEY);
     localStorage.removeItem(SESSION_MODULE_KEY);
+    localStorage.removeItem(SESSION_VIEW_KEY);
     setSelectedModule(null);
     setView("landing");
   };
@@ -206,6 +272,15 @@ export default function App() {
     setInitialPortal(portal);
     setView("login");
   };
+
+  // Show minimal loading placeholder while checking server cookie session on reload
+  if (isRestoringSession) {
+    return (
+      <div className="min-h-screen w-screen bg-gray-50 dark:bg-slate-950 flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-3 border-blue-600 border-t-transparent animate-spin" />
+      </div>
+    );
+  }
 
   // Views handling
   if (view === "landing") {
