@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Clock, RefreshCw } from "lucide-react";
 import {
   SYNC_CYCLE_UPDATED_EVENT,
+  formatSyncSlotHHMM,
   getSyncCycleState,
   triggerGlobalSyncNow,
 } from "../lib/clientCache";
@@ -35,11 +36,6 @@ export function SyncCountdownText() {
   return <span className="font-mono tabular-nums">{formatCountdownMMSS(remainingMs)}</span>;
 }
 
-function formatClockHHMM(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 export default function SyncCountdownFooter({ className = "" }: { className?: string }) {
   const [state, setState] = useState(() => getSyncCycleState());
   const [isManualSpinning, setIsManualSpinning] = useState(false);
@@ -70,8 +66,8 @@ export default function SyncCountdownFooter({ className = "" }: { className?: st
     setTimeout(() => setIsManualSpinning(false), 900);
   };
 
-  const nextSyncFormatted = formatClockHHMM(state.nextSyncAtMs);
-  const lastSyncFormatted = formatClockHHMM(state.lastSyncAtMs);
+  const nextSyncFormatted = formatSyncSlotHHMM(state.nextSyncAtMs);
+  const lastSyncFormatted = formatSyncSlotHHMM(state.cycleStartMs);
 
   return (
     <div className={`w-full flex justify-end pt-3 pb-1 shrink-0 ${className}`}>

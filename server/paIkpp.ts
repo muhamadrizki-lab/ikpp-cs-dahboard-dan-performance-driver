@@ -1,4 +1,4 @@
-import { SERVER_CACHE_MAX_TTL_MS, isServerCacheFresh } from "./hseSheets.js";
+import { SERVER_CACHE_MAX_TTL_MS, getWallClockSlotStartMsUtc, isServerCacheFresh } from "./hseSheets.js";
 
 export type UnitStatus = "utilized" | "standby" | "downtime" | "" | "-";
 
@@ -499,10 +499,10 @@ export async function getPaIkppServerData(
   const s1Metrics = calculateShiftStats(s1CsSoto);
   const s2Metrics = calculateShiftStats(s2CsSoto);
 
-  const nowTime = new Date().toLocaleTimeString("id-ID", {
-    hour: "2-digit",
-    minute: "2-digit"
-  });
+  const slotWibDate = new Date(getWallClockSlotStartMsUtc() + 7 * 60 * 60 * 1000);
+  const nowTime = `${String(slotWibDate.getUTCHours()).padStart(2, "0")}:${String(
+    slotWibDate.getUTCMinutes()
+  ).padStart(2, "0")}`;
 
   const payload: PaIkppComputedPayload = {
     success: true,

@@ -9,7 +9,7 @@ import { useFirebaseRealtime } from "../hooks/useFirebaseRealtime";
 import { FleetUnit, UnitStatus } from "../types";
 import { fetchAvailabilitySheetUnits, PA_IKPP_URL, CS_SOTO_MASTER_DICTIONARY } from "../lib/fetchPerformancePaIkpp";
 import { createVisibilityAwareInterval } from "../lib/polling";
-import { SYNC_CYCLE_MS } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, getLockedSyncSlotHHMM } from "../lib/clientCache";
 import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 export default function AvailabilityPage() {
@@ -95,8 +95,7 @@ export default function AvailabilityPage() {
       if (!selectedDateFilter && res.sheetDate) {
         setSelectedDateFilter(res.sheetDate);
       }
-      const newTime = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      setLastSyncTime(`${newTime} WIB`);
+      setLastSyncTime(`${getLockedSyncSlotHHMM()} WIB`);
       if (isManual) {
         setSyncToast(`Data Google Sheet berhasil diperbarui (Tanggal Sheet: ${res.sheetDate})!`);
         setTimeout(() => setSyncToast(null), 4000);
@@ -128,7 +127,7 @@ export default function AvailabilityPage() {
         if (!selectedDateFilter && res.sheetDate) {
           setSelectedDateFilter(res.sheetDate);
         }
-        setLastSyncTime(`${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} WIB`);
+        setLastSyncTime(`${getLockedSyncSlotHHMM()} WIB`);
         setIsSheetSyncing(false);
       }
     };

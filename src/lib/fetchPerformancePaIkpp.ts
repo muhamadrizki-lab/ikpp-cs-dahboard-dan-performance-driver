@@ -1,6 +1,6 @@
 import { parseCSVRecords } from "./sheetsEngine";
 import { FleetUnit, UnitStatus } from "../types";
-import { SYNC_CYCLE_MS, getCachedJson, getSyncCycleState, setCachedJson } from "./clientCache";
+import { SYNC_CYCLE_MS, getCachedJson, getLockedSyncSlotHHMM, getSyncCycleState, setCachedJson } from "./clientCache";
 
 export interface PaIkppMetrics {
   lastUpdated: string;
@@ -565,7 +565,7 @@ export async function fetchPerformancePaIkppData(
     const s2Units = s2Total;
 
     return {
-      lastUpdated: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
+      lastUpdated: getLockedSyncSlotHHMM(),
       sheetDate: selectedDate,
       spreadsheetUrl: PA_IKPP_URL,
       matchedCount: rowsToProcess.length,

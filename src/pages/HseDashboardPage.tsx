@@ -55,6 +55,7 @@ import {
   SYNC_CYCLE_MS,
   SYNC_CYCLE_TRIGGER_EVENT,
   fetchJsonCached,
+  getLockedSyncSlotHHMM,
 } from "../lib/clientCache";
 import SyncCountdownFooter, { SyncCountdownText } from "../components/SyncCountdownFooter";
 
@@ -1068,13 +1069,7 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
         } else if (data.accessStatus === "requires_share_permission") {
           setSheetConnectionStatus("restricted");
         }
-        setLastSyncTime(
-          new Date().toLocaleTimeString("id-ID", {
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit"
-          })
-        );
+        setLastSyncTime(`${getLockedSyncSlotHHMM()} WIB`);
         if (data.masterDropdowns) {
           setMasterDropdowns(data.masterDropdowns);
         }

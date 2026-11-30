@@ -27,7 +27,7 @@ import {
   ChevronRight as ChevronRightIcon
 } from "lucide-react";
 import * as XLSX from "xlsx";
-import { SYNC_CYCLE_MS, SYNC_CYCLE_TRIGGER_EVENT, fetchJsonCached, setCachedJson } from "../../lib/clientCache";
+import { SYNC_CYCLE_MS, SYNC_CYCLE_TRIGGER_EVENT, fetchJsonCached, getLockedSyncSlotHHMM, setCachedJson } from "../../lib/clientCache";
 
 import {
   ResponsiveContainer,
@@ -358,13 +358,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
         const decoded = decodeSummaryBuckets(data);
         if (decoded.length > 0 || Array.isArray(data.items) || data.compactSummary) {
           setSummaryBuckets(decoded);
-          setLastSyncTime(
-            new Date().toLocaleTimeString("id-ID", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit"
-            })
-          );
+          setLastSyncTime(`${getLockedSyncSlotHHMM()} WIB`);
         }
       }
     } catch (err) {
@@ -390,13 +384,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
         setActivityDistribution(Array.isArray(data.activityDistribution) ? data.activityDistribution : []);
         setWeeklyMoboTrend(Array.isArray(data.weeklyMoboTrend) ? data.weeklyMoboTrend : []);
         setDailyRecords(Array.isArray(data.dailyRecords) ? data.dailyRecords : []);
-        setLastSyncTime(
-          new Date().toLocaleTimeString("id-ID", {
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit"
-          })
-        );
+        setLastSyncTime(`${getLockedSyncSlotHHMM()} WIB`);
       }
     } catch (err) {
       console.error("Failed to fetch daily mobo activity:", err);

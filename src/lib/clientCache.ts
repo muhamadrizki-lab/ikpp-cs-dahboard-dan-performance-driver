@@ -13,19 +13,65 @@ interface SyncCycleAnchor {
   lastSyncAtMs: number;
 }
 
-const STORAGE_PREFIX = "p1_api_cache_v1:";
-const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v2";
-const LEGACY_SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v1";
+const STORAGE_PREFIX = "p1_api_cache_v2:";
+const LEGACY_STORAGE_PREFIX = "p1_api_cache_v1:";
+const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v3";
+const LEGACY_SYNC_ANCHOR_KEYS = ["p1_sync_cycle_anchor_v1", "p1_sync_cycle_anchor_v2"];
 const MAX_STORAGE_BYTES = 1_500_000;
 
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
 let memorySyncAnchor: SyncCycleAnchor | null = null;
+let legacyCleaned = false;
+
+function getPersistentStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (window.localStorage) {
+      if (!legacyCleaned) {
+        legacyCleaned = true;
+        cleanupLegacyStorage();
+      }
+      return window.localStorage;
+    }
+  } catch {
+    // Fallback to sessionStorage if localStorage is blocked
+  }
+  try {
+    return window.sessionStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+function cleanupLegacyStorage(): void {
+  if (typeof window === "undefined") return;
+  for (const store of [window.sessionStorage, window.localStorage]) {
+    if (!store) continue;
+    try {
+      for (const k of LEGACY_SYNC_ANCHOR_KEYS) {
+        store.removeItem(k);
+      }
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (k && k.startsWith(LEGACY_STORAGE_PREFIX)) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        store.removeItem(k);
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
 
 /**
  * Computes fixed wall-clock 10-minute slots ending in :05
  * (:05, :15, :25, :35, :45, :55 of every hour).
- * Example: 15:45 -> cycleStartMs = 15:45:00, nextSyncAtMs = 15:55:00.
+ * Example: 16:13 -> cycleStartMs = 16:05:00, nextSyncAtMs = 16:15:00.
  */
 export function getWallClockSyncWindow(now = Date.now()): {
   cycleStartMs: number;
@@ -48,57 +94,77 @@ export function getWallClockSyncWindow(now = Date.now()): {
   return { cycleStartMs, nextSyncAtMs, remainingMs };
 }
 
-function readSyncAnchor(): SyncCycleAnchor | null {
-  if (memorySyncAnchor) return memorySyncAnchor;
-  if (typeof window !== "undefined" && window.sessionStorage) {
-    try {
-      try {
-        window.sessionStorage.removeItem(LEGACY_SYNC_ANCHOR_KEY);
-      } catch {
-        // Ignore cleanup errors
-      }
-      const raw = window.sessionStorage.getItem(SYNC_ANCHOR_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<SyncCycleAnchor>;
-        if (
-          typeof parsed.lastProcessedSlotMs === "number" &&
-          typeof parsed.cacheValidSinceMs === "number" &&
-          typeof parsed.lastSyncAtMs === "number"
-        ) {
-          memorySyncAnchor = {
-            lastProcessedSlotMs: parsed.lastProcessedSlotMs,
-            cacheValidSinceMs: parsed.cacheValidSinceMs,
-            lastSyncAtMs: parsed.lastSyncAtMs,
-          };
-          return memorySyncAnchor;
-        }
-      }
-    } catch {
-      // Ignore storage read errors
+export function formatSyncSlotHHMM(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+export function getLockedSyncSlotHHMM(now = Date.now()): string {
+  return formatSyncSlotHHMM(getWallClockSyncWindow(now).cycleStartMs);
+}
+
+function readRawStoredAnchor(store: Storage | null, now = Date.now()): SyncCycleAnchor | null {
+  if (!store) return null;
+  try {
+    const raw = store.getItem(SYNC_ANCHOR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SyncCycleAnchor>;
+    if (
+      typeof parsed.lastProcessedSlotMs === "number" &&
+      typeof parsed.cacheValidSinceMs === "number"
+    ) {
+      const { cycleStartMs } = getWallClockSyncWindow(now);
+      return {
+        lastProcessedSlotMs: parsed.lastProcessedSlotMs,
+        cacheValidSinceMs: parsed.cacheValidSinceMs,
+        lastSyncAtMs: cycleStartMs,
+      };
     }
+  } catch {
+    // Ignore storage read errors
   }
   return null;
 }
 
 function writeSyncAnchor(anchor: SyncCycleAnchor): void {
   memorySyncAnchor = anchor;
-  if (typeof window !== "undefined" && window.sessionStorage) {
+  const store = getPersistentStorage();
+  if (store) {
     try {
-      window.sessionStorage.setItem(SYNC_ANCHOR_KEY, JSON.stringify(anchor));
+      store.setItem(SYNC_ANCHOR_KEY, JSON.stringify(anchor));
     } catch {
       // Ignore storage write errors
     }
   }
 }
 
+function readSyncAnchor(now = Date.now()): SyncCycleAnchor | null {
+  if (memorySyncAnchor) return memorySyncAnchor;
+  const store = getPersistentStorage();
+  const parsed = readRawStoredAnchor(store, now);
+  if (!parsed) return null;
+
+  // On initial page load / browser refresh, align lastProcessedSlotMs to the
+  // active :05/:15/:25/:35/:45/:55 slot so mount/focus never triggers an extra
+  // sync mid-slot (existing cached data in localStorage for this slot is kept).
+  const { cycleStartMs } = getWallClockSyncWindow(now);
+  const aligned: SyncCycleAnchor = {
+    lastProcessedSlotMs: Math.max(parsed.lastProcessedSlotMs, cycleStartMs),
+    cacheValidSinceMs: Math.max(parsed.cacheValidSinceMs, cycleStartMs),
+    lastSyncAtMs: cycleStartMs,
+  };
+  writeSyncAnchor(aligned);
+  return aligned;
+}
+
 function ensureSyncAnchor(now = Date.now()): SyncCycleAnchor {
-  const existing = readSyncAnchor();
+  const existing = readSyncAnchor(now);
   if (existing) return existing;
   const { cycleStartMs } = getWallClockSyncWindow(now);
   const fresh: SyncCycleAnchor = {
     lastProcessedSlotMs: cycleStartMs,
     cacheValidSinceMs: cycleStartMs,
-    lastSyncAtMs: now,
+    lastSyncAtMs: cycleStartMs,
   };
   writeSyncAnchor(fresh);
   return fresh;
@@ -128,22 +194,44 @@ export function getSyncCycleState(now = Date.now()): {
     cycleStartMs,
     cacheValidSinceMs,
     lastProcessedSlotMs: anchor.lastProcessedSlotMs,
-    lastSyncAtMs: anchor.lastSyncAtMs,
+    // Always lock lastSyncAtMs strictly to the :05/:15/:25/:35/:45/:55 slot
+    lastSyncAtMs: cycleStartMs,
     nextSyncAtMs,
     remainingMs,
     isSlotDue: cycleStartMs > anchor.lastProcessedSlotMs,
   };
 }
 
-export function advanceSyncCycle(clearCaches = true, now = Date.now()): SyncCycleAnchor {
-  if (clearCaches) {
-    clearCachedJson();
-  }
+export function advanceSyncCycle(clearCaches = true, now = Date.now(), manualForce = false): SyncCycleAnchor {
   const { cycleStartMs } = getWallClockSyncWindow(now);
+  const store = getPersistentStorage();
+  const storedAnchor = readRawStoredAnchor(store, now);
+
+  // If another open tab already rolled over to the current :x5 slot and is
+  // populating localStorage, do not wipe its fresh cache.
+  if (!manualForce && storedAnchor && storedAnchor.lastProcessedSlotMs >= cycleStartMs) {
+    const adopted: SyncCycleAnchor = {
+      lastProcessedSlotMs: storedAnchor.lastProcessedSlotMs,
+      cacheValidSinceMs: Math.max(cycleStartMs, storedAnchor.cacheValidSinceMs),
+      lastSyncAtMs: cycleStartMs,
+    };
+    memorySyncAnchor = adopted;
+    dispatchSyncUpdated(adopted);
+    return adopted;
+  }
+
+  if (clearCaches) {
+    if (manualForce) {
+      clearCachedJson();
+    } else {
+      clearStaleCachedJsonBefore(cycleStartMs);
+    }
+  }
+
   const next: SyncCycleAnchor = {
     lastProcessedSlotMs: cycleStartMs,
-    cacheValidSinceMs: Math.max(cycleStartMs, now),
-    lastSyncAtMs: now,
+    cacheValidSinceMs: manualForce ? Math.max(cycleStartMs, now) : cycleStartMs,
+    lastSyncAtMs: cycleStartMs,
   };
   writeSyncAnchor(next);
   dispatchSyncUpdated(next);
@@ -151,18 +239,18 @@ export function advanceSyncCycle(clearCaches = true, now = Date.now()): SyncCycl
 }
 
 export function touchSyncTimestamp(now = Date.now()): SyncCycleAnchor {
-  const existing = readSyncAnchor();
+  const existing = readSyncAnchor(now);
   const { cycleStartMs } = getWallClockSyncWindow(now);
   const next: SyncCycleAnchor = existing
     ? {
         lastProcessedSlotMs: Math.max(existing.lastProcessedSlotMs, cycleStartMs),
         cacheValidSinceMs: Math.max(existing.cacheValidSinceMs, cycleStartMs),
-        lastSyncAtMs: now,
+        lastSyncAtMs: cycleStartMs,
       }
     : {
         lastProcessedSlotMs: cycleStartMs,
         cacheValidSinceMs: cycleStartMs,
-        lastSyncAtMs: now,
+        lastSyncAtMs: cycleStartMs,
       };
   writeSyncAnchor(next);
   dispatchSyncUpdated(next);
@@ -170,7 +258,7 @@ export function touchSyncTimestamp(now = Date.now()): SyncCycleAnchor {
 }
 
 export function triggerGlobalSyncNow(): void {
-  advanceSyncCycle(true);
+  advanceSyncCycle(true, Date.now(), true);
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(SYNC_CYCLE_TRIGGER_EVENT, { detail: { forceRefresh: true } })
@@ -182,16 +270,15 @@ function getStorageKey(key: string): string {
   return `${STORAGE_PREFIX}${key}`;
 }
 
-function evictOldestStorageEntries(): void {
-  if (typeof window === "undefined" || !window.sessionStorage) return;
+function evictOldestStorageEntries(store: Storage): void {
   try {
     const entries: Array<{ key: string; timestamp: number }> = [];
-    for (let i = 0; i < window.sessionStorage.length; i++) {
-      const storageKey = window.sessionStorage.key(i);
+    for (let i = 0; i < store.length; i++) {
+      const storageKey = store.key(i);
       if (!storageKey || !storageKey.startsWith(STORAGE_PREFIX)) continue;
       let ts = 0;
       try {
-        const raw = window.sessionStorage.getItem(storageKey);
+        const raw = store.getItem(storageKey);
         if (raw) {
           const parsed = JSON.parse(raw) as Partial<CacheEntry<unknown>>;
           if (typeof parsed.timestamp === "number") ts = parsed.timestamp;
@@ -204,10 +291,42 @@ function evictOldestStorageEntries(): void {
     entries.sort((a, b) => a.timestamp - b.timestamp);
     const removeCount = Math.max(1, Math.ceil(entries.length / 2));
     for (let i = 0; i < removeCount && i < entries.length; i++) {
-      window.sessionStorage.removeItem(entries[i].key);
+      store.removeItem(entries[i].key);
     }
   } catch {
-    // Ignore sessionStorage errors
+    // Ignore storage eviction errors
+  }
+}
+
+function clearStaleCachedJsonBefore(minTimestampMs: number): void {
+  for (const [k, entry] of Array.from(memoryCache.entries())) {
+    if (entry.timestamp < minTimestampMs) memoryCache.delete(k);
+  }
+  const store = getPersistentStorage();
+  if (store) {
+    try {
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (!k || !k.startsWith(STORAGE_PREFIX)) continue;
+        try {
+          const raw = store.getItem(k);
+          if (!raw) {
+            keysToDelete.push(k);
+            continue;
+          }
+          const parsed = JSON.parse(raw) as Partial<CacheEntry<unknown>>;
+          if (typeof parsed.timestamp !== "number" || parsed.timestamp < minTimestampMs) {
+            keysToDelete.push(k);
+          }
+        } catch {
+          keysToDelete.push(k);
+        }
+      }
+      for (const k of keysToDelete) store.removeItem(k);
+    } catch {
+      // Ignore
+    }
   }
 }
 
@@ -228,10 +347,11 @@ export function getCachedJson<T>(key: string, ttlMs: number): T | null {
     memoryCache.delete(key);
   }
 
-  if (typeof window !== "undefined" && window.sessionStorage) {
+  const store = getPersistentStorage();
+  if (store) {
     const storageKey = getStorageKey(key);
     try {
-      const raw = window.sessionStorage.getItem(storageKey);
+      const raw = store.getItem(storageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as CacheEntry<T>;
         if (
@@ -243,11 +363,11 @@ export function getCachedJson<T>(key: string, ttlMs: number): T | null {
           memoryCache.set(key, parsed);
           return parsed.data;
         }
-        window.sessionStorage.removeItem(storageKey);
+        store.removeItem(storageKey);
       }
     } catch {
       try {
-        window.sessionStorage.removeItem(storageKey);
+        store.removeItem(storageKey);
       } catch {
         // Ignore
       }
@@ -266,7 +386,8 @@ export function setCachedJson<T>(key: string, data: T): void {
   memoryCache.set(key, entry);
   touchSyncTimestamp(now);
 
-  if (typeof window !== "undefined" && window.sessionStorage) {
+  const store = getPersistentStorage();
+  if (store) {
     const storageKey = getStorageKey(key);
     try {
       const serialized = JSON.stringify(entry);
@@ -274,11 +395,11 @@ export function setCachedJson<T>(key: string, data: T): void {
         return;
       }
       try {
-        window.sessionStorage.setItem(storageKey, serialized);
+        store.setItem(storageKey, serialized);
       } catch {
-        evictOldestStorageEntries();
+        evictOldestStorageEntries(store);
         try {
-          window.sessionStorage.setItem(storageKey, serialized);
+          store.setItem(storageKey, serialized);
         } catch {
           // Ignore if quota is still exceeded
         }
@@ -290,16 +411,17 @@ export function setCachedJson<T>(key: string, data: T): void {
 }
 
 export function clearCachedJson(keyPrefix?: string): void {
+  const store = getPersistentStorage();
   if (!keyPrefix) {
     memoryCache.clear();
-    if (typeof window !== "undefined" && window.sessionStorage) {
+    if (store) {
       try {
         const keys: string[] = [];
-        for (let i = 0; i < window.sessionStorage.length; i++) {
-          const k = window.sessionStorage.key(i);
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i);
           if (k && k.startsWith(STORAGE_PREFIX)) keys.push(k);
         }
-        for (const k of keys) window.sessionStorage.removeItem(k);
+        for (const k of keys) store.removeItem(k);
       } catch {
         // Ignore
       }
@@ -310,15 +432,15 @@ export function clearCachedJson(keyPrefix?: string): void {
   for (const k of Array.from(memoryCache.keys())) {
     if (k.startsWith(keyPrefix)) memoryCache.delete(k);
   }
-  if (typeof window !== "undefined" && window.sessionStorage) {
+  if (store) {
     try {
       const fullPrefix = getStorageKey(keyPrefix);
       const keys: string[] = [];
-      for (let i = 0; i < window.sessionStorage.length; i++) {
-        const k = window.sessionStorage.key(i);
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
         if (k && k.startsWith(fullPrefix)) keys.push(k);
       }
-      for (const k of keys) window.sessionStorage.removeItem(k);
+      for (const k of keys) store.removeItem(k);
     } catch {
       // Ignore
     }

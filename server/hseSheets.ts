@@ -38,18 +38,17 @@ export function isServerCacheFresh(
   return timestampMs >= slotStartMs && now - timestampMs < ttlMs;
 }
 
-export function getWallClockEdgeTtlSeconds(bufferSeconds = 5, now = Date.now()): number {
+export function getWallClockEdgeTtlSeconds(now = Date.now()): number {
   const nextSlotMs = getWallClockSlotStartMsUtc(now) + SERVER_CACHE_MAX_TTL_MS;
-  const remainingSec = Math.floor((nextSlotMs - now) / 1000) - bufferSeconds;
-  return Math.max(1, Math.min(595, remainingSec));
+  const remainingSec = Math.floor((nextSlotMs - now) / 1000);
+  return Math.max(1, Math.min(600, remainingSec));
 }
 
 export function setEdgeCacheHeaders(res: any, edgeCacheSeconds: number) {
   if (typeof res?.setHeader === "function") {
-    const swr = Math.min(30, Math.max(5, Math.floor(edgeCacheSeconds / 2)));
     res.setHeader(
       "Cache-Control",
-      `public, max-age=0, must-revalidate, s-maxage=${edgeCacheSeconds}, stale-while-revalidate=${swr}`
+      `public, max-age=${edgeCacheSeconds}, s-maxage=${edgeCacheSeconds}`
     );
   }
 }

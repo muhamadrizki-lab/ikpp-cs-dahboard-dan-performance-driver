@@ -10,7 +10,7 @@ import { dummyOrders } from "../lib/dummy-data";
 import { Order, OrderType, OrderStatus, SheetSource, UserAccount } from "../types";
 import { fetchLiveOrdersClient, fetchExecutedShipmentsClient } from "../lib/fetchOrdersClient";
 import { createVisibilityAwareInterval } from "../lib/polling";
-import { SYNC_CYCLE_MS, getCachedJson, setCachedJson } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, getCachedJson, getLockedSyncSlotHHMM, setCachedJson } from "../lib/clientCache";
 import { formatJobOrderCode, mapCSStatus } from "../lib/statusMapper";
 import DetailListModal from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
@@ -224,7 +224,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
                     rowCount: sheetOrders.length,
                     status: "success" as const,
                     errorMessage: undefined,
-                    lastSyncedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+                    lastSyncedAt: `${getLockedSyncSlotHHMM()} WIB`
                   }
                 : source
             )
@@ -263,7 +263,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
                     rowCount: resMeta.rowCount,
                     status: (resMeta.status === "success" ? "success" : "error") as "success" | "error",
                     errorMessage: resMeta.errorMessage,
-                    lastSyncedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+                    lastSyncedAt: `${getLockedSyncSlotHHMM()} WIB`
                   };
                 }
                 return source;
@@ -293,7 +293,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
       setSheetSyncMeta({
         connected: true,
         totalRows: sheetOrders.length,
-        fetchedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+        fetchedAt: `${getLockedSyncSlotHHMM()} WIB`,
         error: null
       });
 
@@ -305,7 +305,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
       setSheetSyncMeta({
         connected: false,
         totalRows: 0,
-        fetchedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+        fetchedAt: `${getLockedSyncSlotHHMM()} WIB`,
         error: "Gagal menghubungkan Google Sheets"
       });
     }
