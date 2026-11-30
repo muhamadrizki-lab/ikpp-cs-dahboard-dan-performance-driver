@@ -25,45 +25,59 @@ import {
 const SPREADSHEET_ID = "1pavvP7EtzMvHiIhCP5X_aoTVP5nLkV03Vw_IV0iQkxU";
 const GID = "1444994189";
 
-// Helper to parse CSV line handling quoted values
+// Slice-chunked CSV parser handling quoted values
 function parseCSVRecords(csvText: string): string[][] {
   const records: string[][] = [];
+  const len = csvText.length;
   let currentRecord: string[] = [];
-  let currentCell = "";
+  let parts: string[] = [];
+  let cellStart = 0;
   let inQuotes = false;
+  let hasNonEmpty = false;
 
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
+  const flushCell = (endIdx: number) => {
+    const raw =
+      parts.length > 0
+        ? parts.join("") + csvText.slice(cellStart, endIdx)
+        : csvText.slice(cellStart, endIdx);
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) hasNonEmpty = true;
+    currentRecord.push(trimmed);
+    parts = [];
+  };
 
-    if (char === '"') {
-      if (inQuotes && nextChar === '"') {
-        currentCell += '"';
-        i++; // skip escaped quote
+  for (let i = 0; i < len; i++) {
+    const code = csvText.charCodeAt(i);
+
+    if (code === 34) {
+      if (i > cellStart) parts.push(csvText.slice(cellStart, i));
+      if (inQuotes && csvText.charCodeAt(i + 1) === 34) {
+        parts.push('"');
+        i++;
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (char === ',' && !inQuotes) {
-      currentRecord.push(currentCell.trim());
-      currentCell = "";
-    } else if ((char === '\r' || char === '\n') && !inQuotes) {
-      if (char === '\r' && nextChar === '\n') {
-        i++; // skip \n
+      cellStart = i + 1;
+    } else if (code === 44 && !inQuotes) {
+      flushCell(i);
+      cellStart = i + 1;
+    } else if ((code === 13 || code === 10) && !inQuotes) {
+      flushCell(i);
+      if (code === 13 && csvText.charCodeAt(i + 1) === 10) {
+        i++;
       }
-      currentRecord.push(currentCell.trim());
-      if (currentRecord.some((c) => c.length > 0)) {
+      cellStart = i + 1;
+      if (hasNonEmpty) {
         records.push(currentRecord);
       }
       currentRecord = [];
-      currentCell = "";
-    } else {
-      currentCell += char;
+      hasNonEmpty = false;
     }
   }
 
-  if (currentCell.length > 0 || currentRecord.length > 0) {
-    currentRecord.push(currentCell.trim());
-    if (currentRecord.some((c) => c.length > 0)) {
+  if (cellStart < len || parts.length > 0 || currentRecord.length > 0) {
+    flushCell(len);
+    if (hasNonEmpty) {
       records.push(currentRecord);
     }
   }
@@ -334,6 +348,12 @@ function normalizeRouteKey(key?: string): string {
   return key.replace(/\s+/g, " ").trim().toUpperCase();
 }
 
+const DEFAULT_NORMALIZED_ROUTE_ENTRIES: Array<[string, "EXPORT" | "REPO FULL" | "REPO EMPTY" | "IMPORT"]> = Object.entries(
+  DEFAULT_ROUTE_MAPPINGS
+)
+  .map(([k, v]) => [normalizeRouteKey(k), v] as [string, "EXPORT" | "REPO FULL" | "REPO EMPTY" | "IMPORT"])
+  .sort((a, b) => b[0].length - a[0].length);
+
 function deriveFreightTypes(
   commercialRoute?: string,
   pickUpLocation?: string,
@@ -357,9 +377,8 @@ function deriveFreightTypes(
       };
     }
 
-    const entries = Object.entries(DEFAULT_ROUTE_MAPPINGS).sort((a, b) => b[0].length - a[0].length);
-    for (const [key, val] of entries) {
-      const normKey = normalizeRouteKey(key);
+    for (let i = 0; i < DEFAULT_NORMALIZED_ROUTE_ENTRIES.length; i++) {
+      const [normKey, val] = DEFAULT_NORMALIZED_ROUTE_ENTRIES[i];
       if (normKey && (cr === normKey || cr.includes(normKey))) {
         return {
           freightType: val,
@@ -1137,7 +1156,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   app.get("/api/sheets/orders", async (req, res) => {
     try {
       const isRefresh = req.query.refresh === "true";
-      const edgeTtl = isRefresh ? 0 : 300;
+      const edgeTtl = isRefresh ? 0 : 900;
 
       const customUrl = (req.query.url as string) || "";
       const customName = (req.query.name as string) || "POOLING SINARMAS";
@@ -1178,7 +1197,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
         success: true,
         orders: sheetResult.orders,
         fetchedAt: new Date().toISOString()
-      }, 300);
+      }, 900);
     } catch (error: any) {
       console.error("Error fetching Database Sheet:", error);
       return sendJsonResponse(res, 500, {
@@ -1193,7 +1212,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   app.get("/api/sheets/executed", async (req, res) => {
     try {
       const isRefresh = req.query.refresh === "true";
-      const edgeTtl = isRefresh ? 0 : 300;
+      const edgeTtl = isRefresh ? 0 : 900;
 
       const executedSheet = await fetchSheetData({
         name: "EXECUTED SINARMAS",
@@ -1353,7 +1372,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
       );
       if (!isRefresh) {
         const cached = devPostOrdersCache.get(cacheKey);
-        if (cached && Date.now() - cached.timestamp < 300000) {
+        if (cached && Date.now() - cached.timestamp < 900000) {
           return sendJsonResponse(res, 200, cached.payload);
         }
       }
@@ -1432,7 +1451,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
       const password = (req.body?.password || req.query?.password || "pdt@ikk.com").toString();
       const vendorFilter = (req.body?.vendorFilter || req.query?.vendorFilter || "Pancaran Darat").toString();
       const forceRefresh = req.body?.forceRefresh === true || req.query?.forceRefresh === "true";
-      const edgeTtl = req.method === "GET" && !forceRefresh ? 300 : 0;
+      const edgeTtl = req.method === "GET" && !forceRefresh ? 900 : 0;
 
       const data = await getTikProMirrorData(email, password, vendorFilter, forceRefresh);
       return sendJsonResponse(res, 200, {
@@ -1454,7 +1473,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
     try {
       const targetDate = (req.query?.date || req.body?.date || "").toString().trim();
       const forceRefresh = req.query?.refresh === "true" || req.body?.refresh === true;
-      const edgeTtl = req.method === "GET" && !forceRefresh ? 300 : 0;
+      const edgeTtl = req.method === "GET" && !forceRefresh ? 900 : 0;
 
       const data = await getPaIkppServerData(targetDate, forceRefresh);
       return sendJsonResponse(res, 200, data, edgeTtl);
@@ -1471,7 +1490,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // Dedicated endpoint for Sheet_Helper live drivers
   app.get("/api/drivers", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = params.refresh === "true" || params.refresh === true ? 0 : 300;
+    const edgeTtl = params.refresh === "true" || params.refresh === true ? 0 : 900;
     const result = await getDriversData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1479,7 +1498,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // API endpoint for Monitoring Driver Performance linked directly to user's Google Spreadsheet
   app.all("/api/sheets/driver-performance", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 300 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
     const result = await getDriverPerformanceData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1487,13 +1506,13 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // Dedicated API endpoint for Sheet_Helper tab (gid: 1899483729)
   app.get("/api/sheets/sheet-helper", async (_req, res) => {
     const result = await getSheetHelperData();
-    return sendJsonResponse(res, result.statusCode, result.payload, 300);
+    return sendJsonResponse(res, result.statusCode, result.payload, 900);
   });
 
   // API endpoint for Monitoring Mobo Activity linked directly to user's Google Spreadsheet (gid: 0)
   app.all("/api/sheets/mobo-activity", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 300 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
     const result = await getMoboActivityData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1501,7 +1520,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // 1. Data Performance Driver Mirroring endpoint
   app.all("/api/sheets/master-data/performance-driver", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 300 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
     const result = await getMasterPerformanceDriverData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1509,7 +1528,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // 2. Monitoring Mobo Activity Mirroring endpoint (from Summ Activity tab gid=48124589)
   app.all("/api/sheets/master-data/mobo-activity", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 300 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
     const result = await getMasterMoboActivityData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1517,7 +1536,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // 3. Dedicated API endpoint for Mobo Activity Summary & Dashboard (GID 262473085)
   app.all("/api/sheets/mobo-summary", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 300 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
     const result = await getMoboSummaryData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });

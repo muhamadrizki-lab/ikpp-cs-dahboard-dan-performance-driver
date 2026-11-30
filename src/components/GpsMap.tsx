@@ -1309,6 +1309,7 @@ export default function GpsMap() {
     if (useLiveApi) return;
 
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       setTrucks((prevTrucks) =>
         prevTrucks.map((truck) => {
           if (truck.status === "on_trip") {
@@ -1495,7 +1496,7 @@ export default function GpsMap() {
     };
 
     fetchLiveGpsData();
-    const stopPolling = createVisibilityAwareInterval(() => fetchLiveGpsData(false), 30000, 60 * 60 * 1000);
+    const stopPolling = createVisibilityAwareInterval(() => fetchLiveGpsData(false), 120_000, 15 * 60 * 1000);
     return () => {
       cancelled = true;
       stopPolling();
@@ -2025,7 +2026,7 @@ export default function GpsMap() {
                   <div>
                     <span className="text-xs font-black block text-white">Gunakan Live GPS Portal</span>
                     <span className="text-[10px] text-slate-400 block mt-0.5">
-                      Sinkronisasi posisi & pergerakan kendaraan real-time (polling 5 detik)
+                      Sinkronisasi posisi & pergerakan kendaraan real-time (polling 2 menit)
                     </span>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer select-none">
@@ -2059,7 +2060,7 @@ export default function GpsMap() {
                     <span className="font-bold text-slate-300 block">Status Koneksi Portal:</span>
                     {connectionState === "live" ? (
                       <span className="text-emerald-400 font-mono">
-                        Live Aktif • {trucks.length} unit tersinkron (update setiap 5s)
+                        Live Aktif • {trucks.length} unit tersinkron (update setiap 2m)
                       </span>
                     ) : connectionState === "mfa_required" ? (
                       <span className="text-amber-300 font-mono">Menunggu verifikasi 6 digit OTP Authenticator</span>

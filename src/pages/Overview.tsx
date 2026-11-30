@@ -59,7 +59,7 @@ export default function Overview({ onNavigate, currentUser }: OverviewProps) {
     };
 
     loadPaIkpp();
-    const stopPolling = createVisibilityAwareInterval(loadPaIkpp, 300000);
+    const stopPolling = createVisibilityAwareInterval(loadPaIkpp, 900_000);
     return () => {
       active = false;
       stopPolling();
@@ -118,7 +118,7 @@ export default function Overview({ onNavigate, currentUser }: OverviewProps) {
     };
 
     fetchOrders();
-    const stopPolling = createVisibilityAwareInterval(fetchOrders, 300000);
+    const stopPolling = createVisibilityAwareInterval(fetchOrders, 900_000);
     return () => {
       isMounted = false;
       stopPolling();

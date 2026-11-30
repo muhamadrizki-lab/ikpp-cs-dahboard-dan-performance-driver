@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { TikProMirrorData } from "../types";
 import { createVisibilityAwareInterval } from "../lib/polling";
+import { getCachedJson, setCachedJson } from "../lib/clientCache";
 
 const FALLBACK_SNAPSHOT: TikProMirrorData = {
   lastSyncedAt: new Date().toISOString(),
@@ -93,16 +94,26 @@ const FALLBACK_SNAPSHOT: TikProMirrorData = {
   ],
 };
 
-const TIKPRO_CLIENT_CACHE_TTL = 180000;
+const TIKPRO_CLIENT_CACHE_TTL = 900_000;
+const TIKPRO_CACHE_KEY = "tikpro:mirror:Pancaran Darat";
+const FIREBASE_TOKEN_TTL_MS = 50 * 60 * 1000;
 let tikproClientCache: { timestamp: number; data: TikProMirrorData } | null = null;
 let tikproInFlight: Promise<TikProMirrorData | null> | null = null;
+let cachedFirebaseToken: { token: string; timestamp: number } | null = null;
 
 async function fetchTikProServer(force = false): Promise<TikProMirrorData | null> {
-  if (!force && tikproClientCache && Date.now() - tikproClientCache.timestamp < TIKPRO_CLIENT_CACHE_TTL) {
-    return tikproClientCache.data;
-  }
-  if (!force && tikproInFlight) {
-    return tikproInFlight;
+  if (!force) {
+    if (tikproClientCache && Date.now() - tikproClientCache.timestamp < TIKPRO_CLIENT_CACHE_TTL) {
+      return tikproClientCache.data;
+    }
+    const stored = getCachedJson<TikProMirrorData>(TIKPRO_CACHE_KEY, TIKPRO_CLIENT_CACHE_TTL);
+    if (stored) {
+      tikproClientCache = { timestamp: Date.now(), data: stored };
+      return stored;
+    }
+    if (tikproInFlight) {
+      return tikproInFlight;
+    }
   }
 
   const run = async (): Promise<TikProMirrorData | null> => {
@@ -113,6 +124,7 @@ async function fetchTikProServer(force = false): Promise<TikProMirrorData | null
         const json = await res.json();
         if (json.success && json.data) {
           tikproClientCache = { timestamp: Date.now(), data: json.data };
+          setCachedJson(TIKPRO_CACHE_KEY, json.data);
           return json.data;
         }
       }
@@ -154,17 +166,26 @@ export function useTikProMirror() {
 
     // Second attempt: Direct Client-Side Firebase REST API fetch
     try {
-      const loginRes = await fetch(
-        "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyC19AOb9d5OHHbb0EiwDdQJQbcMqU_Jagg",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "pdt@ikk.com", password: "pdt@ikk.com", returnSecureToken: true }),
+      let token =
+        cachedFirebaseToken && Date.now() - cachedFirebaseToken.timestamp < FIREBASE_TOKEN_TTL_MS
+          ? cachedFirebaseToken.token
+          : "";
+      if (!token) {
+        const loginRes = await fetch(
+          "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyC19AOb9d5OHHbb0EiwDdQJQbcMqU_Jagg",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "pdt@ikk.com", password: "pdt@ikk.com", returnSecureToken: true }),
+          }
+        );
+        const loginData = await loginRes.json();
+        if (loginData.idToken) {
+          token = loginData.idToken;
+          cachedFirebaseToken = { token, timestamp: Date.now() };
         }
-      );
-      const loginData = await loginRes.json();
-      if (loginData.idToken) {
-        const token = loginData.idToken;
+      }
+      if (token) {
         const docsRes = await fetch(
           "https://firestore.googleapis.com/v1/projects/export-ikk/databases/(default)/documents/trucks?pageSize=300",
           { headers: { Authorization: `Bearer ${token}` } }
@@ -289,7 +310,7 @@ export function useTikProMirror() {
 
   useEffect(() => {
     fetchMirrorData();
-    return createVisibilityAwareInterval(() => fetchMirrorData(false), 300000);
+    return createVisibilityAwareInterval(() => fetchMirrorData(false), 900_000);
   }, [fetchMirrorData]);
 
   return {

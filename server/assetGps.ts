@@ -2,8 +2,8 @@ import crypto from "crypto";
 
 const UPSTREAM_ORIGIN = "https://asset.pancaran-inland.site";
 const BRIDGE_COOKIE_NAME = "pg_asset_bridge";
-const CACHE_TTL_MS = 15000;
-const ASSET_POS_META_TTL_MS = 120000;
+const CACHE_TTL_MS = 45000;
+const ASSET_POS_META_TTL_MS = 300000;
 
 interface UpstreamSession {
   cookieHeader: string;
@@ -55,6 +55,7 @@ interface CacheEntry {
 let memorySession: UpstreamSession | null = null;
 let cachedPositions: CacheEntry | null = null;
 let cachedAssetPosRows: { timestamp: number; rows: any[] } | null = null;
+const positionsInFlight = new Map<string, Promise<{ statusCode: number; payload: any }>>();
 const pendingMfaSessions = new Map<string, { initialCookies: string; username: string; expiresAt: number }>();
 
 function hashMfaKey(token: string): string {
@@ -854,26 +855,47 @@ export async function getLiveAssetPositions(opts: {
     };
   }
 
-  let result = await fetchUpstreamPositionsWithSession(session, Boolean(forceRefresh));
+  const dedupeKey = `${session.username}:${session.bearerToken || session.cookieHeader}`;
+  if (!forceRefresh) {
+    const pending = positionsInFlight.get(dedupeKey);
+    if (pending) return pending;
+  }
 
-  // If session expired (401), clear memory session and try silent re-login if env + totp exist
-  if (!result.ok && result.status === 401) {
-    memorySession = null;
-    setBridgeCookie(res, null, req);
+  const runLiveFetch = async (): Promise<{ statusCode: number; payload: any }> => {
+    let result = await fetchUpstreamPositionsWithSession(session!, Boolean(forceRefresh));
 
-    if (hasEnvCreds) {
-      const retryLogin = await loginUpstreamAccount({ req, res });
-      if (retryLogin.payload?.success) {
-        const refreshed = getActiveSession(req);
-        if (refreshed) {
-          result = await fetchUpstreamPositionsWithSession(refreshed, Boolean(forceRefresh));
+    // If session expired (401), clear memory session and try silent re-login if env + totp exist
+    if (!result.ok && result.status === 401) {
+      memorySession = null;
+      setBridgeCookie(res, null, req);
+
+      if (hasEnvCreds) {
+        const retryLogin = await loginUpstreamAccount({ req, res });
+        if (retryLogin.payload?.success) {
+          const refreshed = getActiveSession(req);
+          if (refreshed) {
+            result = await fetchUpstreamPositionsWithSession(refreshed, Boolean(forceRefresh));
+          }
+        } else {
+          return {
+            statusCode: 401,
+            payload: {
+              ...retryLogin.payload,
+              hasEnvCreds: true,
+            },
+          };
         }
-      } else {
+      }
+
+      if (!result.ok) {
         return {
           statusCode: 401,
           payload: {
-            ...retryLogin.payload,
-            hasEnvCreds: true,
+            success: false,
+            code: "AUTH_REQUIRED",
+            hasEnvCreds,
+            emailHint: maskEmail(process.env.PANCARAN_ASSET_EMAIL),
+            message: "Sesi portal GPS berakhir. Silakan verifikasi ulang koneksi.",
           },
         };
       }
@@ -881,48 +903,42 @@ export async function getLiveAssetPositions(opts: {
 
     if (!result.ok) {
       return {
-        statusCode: 401,
+        statusCode: 502,
         payload: {
           success: false,
-          code: "AUTH_REQUIRED",
-          hasEnvCreds,
-          emailHint: maskEmail(process.env.PANCARAN_ASSET_EMAIL),
-          message: "Sesi portal GPS berakhir. Silakan verifikasi ulang koneksi.",
+          code: "UPSTREAM_ERROR",
+          message: "Gagal mengambil posisi GPS dari portal asset.pancaran-inland.site",
         },
       };
     }
-  }
 
-  if (!result.ok) {
+    cachedPositions = {
+      timestamp: Date.now(),
+      units: result.units,
+      summary: result.summary,
+      username: session!.username,
+    };
+
     return {
-      statusCode: 502,
+      statusCode: 200,
       payload: {
-        success: false,
-        code: "UPSTREAM_ERROR",
-        message: "Gagal mengambil posisi GPS dari portal asset.pancaran-inland.site",
+        success: true,
+        connected: true,
+        cached: false,
+        source: UPSTREAM_ORIGIN,
+        username: maskEmail(session!.username),
+        total: result.units.length,
+        summary: result.summary,
+        units: result.units,
+        fetchedAt: new Date(cachedPositions.timestamp).toISOString(),
       },
     };
-  }
-
-  cachedPositions = {
-    timestamp: Date.now(),
-    units: result.units,
-    summary: result.summary,
-    username: session.username,
   };
 
-  return {
-    statusCode: 200,
-    payload: {
-      success: true,
-      connected: true,
-      cached: false,
-      source: UPSTREAM_ORIGIN,
-      username: maskEmail(session.username),
-      total: result.units.length,
-      summary: result.summary,
-      units: result.units,
-      fetchedAt: new Date(cachedPositions.timestamp).toISOString(),
-    },
-  };
+  if (forceRefresh) return runLiveFetch();
+  const promise = runLiveFetch().finally(() => {
+    positionsInFlight.delete(dedupeKey);
+  });
+  positionsInFlight.set(dedupeKey, promise);
+  return promise;
 }

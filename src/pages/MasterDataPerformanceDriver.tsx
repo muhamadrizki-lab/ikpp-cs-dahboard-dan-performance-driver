@@ -18,6 +18,7 @@ import {
   X,
   Info
 } from "lucide-react";
+import { fetchJsonCached } from "../lib/clientCache";
 
 interface MonthlyPerf {
   bulan: string;
@@ -77,12 +78,12 @@ export default function MasterDataPerformanceDriver() {
   const [selectedTreatment, setSelectedTreatment] = useState<string>("all");
   const [selectedDriverModal, setSelectedDriverModal] = useState<DriverEval | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/sheets/master-data/performance-driver");
-      const json = await res.json();
-      if (json.success) {
+      const url = `/api/sheets/master-data/performance-driver${forceRefresh ? "?refresh=true" : ""}`;
+      const json = await fetchJsonCached<any>("master_perf_driver", url, 900_000, forceRefresh);
+      if (json?.success) {
         setData(json);
       }
     } catch (e) {
@@ -93,7 +94,7 @@ export default function MasterDataPerformanceDriver() {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, []);
 
   // Filtered driver evaluations
@@ -188,7 +189,7 @@ export default function MasterDataPerformanceDriver() {
         {/* Action Controls */}
         <div className="flex items-center gap-2 text-xs">
           <button
-            onClick={fetchData}
+            onClick={() => fetchData(true)}
             disabled={loading}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold transition-all border border-white/20 cursor-pointer"
             title="Refresh Data dari Spreadsheet"

@@ -117,7 +117,7 @@ export default function ShipmentPage() {
     };
 
     fetchShipments();
-    const stopPolling = createVisibilityAwareInterval(fetchShipments, 300000);
+    const stopPolling = createVisibilityAwareInterval(fetchShipments, 900_000);
     return () => {
       isMounted = false;
       stopPolling();

@@ -40,19 +40,71 @@ export function normalizeRouteKey(key?: string): string {
   return key.replace(/\s+/g, " ").trim().toUpperCase();
 }
 
+const VALID_FT2 = new Set(["EXPORT", "REPO FULL", "REPO EMPTY", "IMPORT"]);
+
+type NormalizedMappingEntry = [string, "EXPORT" | "REPO FULL" | "REPO EMPTY" | "IMPORT"];
+
+function buildNormalizedEntries(mappings: Record<string, string>): NormalizedMappingEntry[] {
+  const entries: NormalizedMappingEntry[] = [];
+  for (const [key, val] of Object.entries(mappings)) {
+    const normKey = normalizeRouteKey(key);
+    const upperVal = (val || "").toUpperCase() as "EXPORT" | "REPO FULL" | "REPO EMPTY" | "IMPORT";
+    if (normKey && VALID_FT2.has(upperVal)) {
+      entries.push([normKey, upperVal]);
+    }
+  }
+  entries.sort((a, b) => b[0].length - a[0].length);
+  return entries;
+}
+
+const DEFAULT_NORMALIZED_ENTRIES: NormalizedMappingEntry[] = buildNormalizedEntries(DEFAULT_ROUTE_MAPPINGS);
+const customMappingEntriesCache = new WeakMap<object, NormalizedMappingEntry[]>();
+
+let cachedStoredRaw: string | null = null;
+let cachedStoredMap: Record<string, string> | null = null;
+let cachedStoredEntries: NormalizedMappingEntry[] | null = null;
+
+function getNormalizedEntries(mappings: Record<string, string>, isDefaultOrStored: boolean): NormalizedMappingEntry[] {
+  if (isDefaultOrStored) {
+    if (mappings === cachedStoredMap && cachedStoredEntries) {
+      return cachedStoredEntries;
+    }
+    return DEFAULT_NORMALIZED_ENTRIES;
+  }
+  let cached = customMappingEntriesCache.get(mappings);
+  if (!cached) {
+    cached = buildNormalizedEntries(mappings);
+    customMappingEntriesCache.set(mappings, cached);
+  }
+  return cached;
+}
+
 export function getStoredRouteMappings(): Record<string, string> {
-  const defaults = { ...DEFAULT_ROUTE_MAPPINGS };
-  if (typeof window === "undefined") return defaults;
+  if (typeof window === "undefined") {
+    return DEFAULT_ROUTE_MAPPINGS;
+  }
   try {
     const raw = localStorage.getItem(ROUTE_MAPPINGS_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(ROUTE_MAPPINGS_STORAGE_KEY, JSON.stringify(defaults));
+      const defaults = { ...DEFAULT_ROUTE_MAPPINGS };
+      const serialized = JSON.stringify(defaults);
+      localStorage.setItem(ROUTE_MAPPINGS_STORAGE_KEY, serialized);
+      cachedStoredRaw = serialized;
+      cachedStoredMap = defaults;
+      cachedStoredEntries = DEFAULT_NORMALIZED_ENTRIES;
       return defaults;
     }
+    if (raw === cachedStoredRaw && cachedStoredMap) {
+      return cachedStoredMap;
+    }
     const saved = JSON.parse(raw);
-    return { ...defaults, ...saved };
+    const merged = { ...DEFAULT_ROUTE_MAPPINGS, ...saved };
+    cachedStoredRaw = raw;
+    cachedStoredMap = merged;
+    cachedStoredEntries = buildNormalizedEntries(merged);
+    return merged;
   } catch {
-    return defaults;
+    return DEFAULT_ROUTE_MAPPINGS;
   }
 }
 
@@ -64,9 +116,16 @@ export function saveRouteMapping(route: string, newFreightType: string): Record<
   if (rawKey && rawKey !== cleanKey) {
     updated[rawKey] = newFreightType;
   }
+  cachedStoredRaw = null;
+  cachedStoredMap = null;
+  cachedStoredEntries = null;
   if (typeof window !== "undefined") {
     try {
-      localStorage.setItem(ROUTE_MAPPINGS_STORAGE_KEY, JSON.stringify(updated));
+      const serialized = JSON.stringify(updated);
+      localStorage.setItem(ROUTE_MAPPINGS_STORAGE_KEY, serialized);
+      cachedStoredRaw = serialized;
+      cachedStoredMap = updated;
+      cachedStoredEntries = buildNormalizedEntries(updated);
       window.dispatchEvent(new CustomEvent("pancaran_route_mappings_updated", { detail: updated }));
       window.dispatchEvent(new Event("storage"));
     } catch (e) {
@@ -98,7 +157,7 @@ export function deriveFreightTypes(
     const directVal = mappings[cr] || mappings[rawCr];
     if (directVal) {
       const customFt2 = directVal.toUpperCase() as "EXPORT" | "REPO FULL" | "REPO EMPTY" | "IMPORT";
-      if (["EXPORT", "REPO FULL", "REPO EMPTY", "IMPORT"].includes(customFt2)) {
+      if (VALID_FT2.has(customFt2)) {
         return {
           freightType: customFt2,
           freightType2: customFt2
@@ -106,18 +165,15 @@ export function deriveFreightTypes(
       }
     }
 
-    // Try finding match among normalized mapping keys, longest key first
-    const entries = Object.entries(mappings).sort((a, b) => b[0].length - a[0].length);
-    for (const [key, val] of entries) {
-      const normKey = normalizeRouteKey(key);
-      if (normKey && (cr === normKey || cr.includes(normKey))) {
-        const customFt2 = val.toUpperCase() as "EXPORT" | "REPO FULL" | "REPO EMPTY" | "IMPORT";
-        if (["EXPORT", "REPO FULL", "REPO EMPTY", "IMPORT"].includes(customFt2)) {
-          return {
-            freightType: customFt2,
-            freightType2: customFt2
-          };
-        }
+    // Try finding match among pre-sorted normalized mapping keys, longest key first
+    const entries = getNormalizedEntries(mappings, !customMappings);
+    for (let i = 0; i < entries.length; i++) {
+      const [normKey, customFt2] = entries[i];
+      if (cr === normKey || cr.includes(normKey)) {
+        return {
+          freightType: customFt2,
+          freightType2: customFt2
+        };
       }
     }
   }

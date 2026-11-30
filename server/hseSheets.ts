@@ -15,10 +15,10 @@ export function setNoCacheHeaders(res: any) {
 
 export function setEdgeCacheHeaders(res: any, edgeCacheSeconds: number) {
   if (typeof res?.setHeader === "function") {
-    const swr = Math.max(edgeCacheSeconds * 3, 900);
+    const swr = Math.max(edgeCacheSeconds * 4, 3600);
     res.setHeader(
       "Cache-Control",
-      `public, max-age=120, s-maxage=${edgeCacheSeconds}, stale-while-revalidate=${swr}`
+      `public, max-age=180, s-maxage=${edgeCacheSeconds}, stale-while-revalidate=${swr}`
     );
   }
 }
@@ -214,44 +214,58 @@ async function fetchSheetCsvCached(
   return promise;
 }
 
-export function parseCSVRecords(csvText: string): string[][] {
+export function parseCSVRecords(csvText: string, includeEmptyRows = false): string[][] {
   const records: string[][] = [];
+  const len = csvText.length;
   let currentRecord: string[] = [];
-  let currentCell = "";
+  let parts: string[] = [];
+  let cellStart = 0;
   let inQuotes = false;
+  let hasNonEmpty = false;
 
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
+  const flushCell = (endIdx: number) => {
+    const raw =
+      parts.length > 0
+        ? parts.join("") + csvText.slice(cellStart, endIdx)
+        : csvText.slice(cellStart, endIdx);
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) hasNonEmpty = true;
+    currentRecord.push(trimmed);
+    parts = [];
+  };
 
-    if (char === '"') {
-      if (inQuotes && nextChar === '"') {
-        currentCell += '"';
+  for (let i = 0; i < len; i++) {
+    const code = csvText.charCodeAt(i);
+
+    if (code === 34) {
+      if (i > cellStart) parts.push(csvText.slice(cellStart, i));
+      if (inQuotes && csvText.charCodeAt(i + 1) === 34) {
+        parts.push('"');
         i++;
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (char === "," && !inQuotes) {
-      currentRecord.push(currentCell.trim());
-      currentCell = "";
-    } else if ((char === "\r" || char === "\n") && !inQuotes) {
-      if (char === "\r" && nextChar === "\n") {
+      cellStart = i + 1;
+    } else if (code === 44 && !inQuotes) {
+      flushCell(i);
+      cellStart = i + 1;
+    } else if ((code === 13 || code === 10) && !inQuotes) {
+      flushCell(i);
+      if (code === 13 && csvText.charCodeAt(i + 1) === 10) {
         i++;
       }
-      currentRecord.push(currentCell.trim());
-      if (currentRecord.some((c) => c.length > 0)) {
+      cellStart = i + 1;
+      if (includeEmptyRows || hasNonEmpty) {
         records.push(currentRecord);
       }
       currentRecord = [];
-      currentCell = "";
-    } else {
-      currentCell += char;
+      hasNonEmpty = false;
     }
   }
 
-  if (currentCell.length > 0 || currentRecord.length > 0) {
-    currentRecord.push(currentCell.trim());
-    if (currentRecord.some((c) => c.length > 0)) {
+  if (cellStart < len || parts.length > 0 || currentRecord.length > 0) {
+    flushCell(len);
+    if (includeEmptyRows || hasNonEmpty) {
       records.push(currentRecord);
     }
   }
@@ -366,7 +380,7 @@ export async function getEvaluatedScoresMap(): Promise<Map<string, EvaluatedDriv
 
 
 
-const DRIVERS_RESPONSE_TTL_MS = 300_000;
+const DRIVERS_RESPONSE_TTL_MS = 900_000;
 const driversResponseCache = new Map<string, { timestamp: number; result: HttpResult }>();
 const driversResponseInFlight = new Map<string, Promise<HttpResult>>();
 
@@ -394,7 +408,7 @@ export async function getDriversData(params: Record<string, any> = {}): Promise<
       `live:${spreadsheetId}:${gid}`,
       csvUrl,
       [`/tmp/sheet_live_${spreadsheetId}_${gid}.csv`, "/tmp/sheet_helper_live.csv"],
-      300_000,
+      900_000,
       forceRefresh
     );
 
@@ -592,7 +606,7 @@ export async function getDriversData(params: Record<string, any> = {}): Promise<
   return promise;
 }
 
-const DRIVER_PERF_TTL_MS = 300_000;
+const DRIVER_PERF_TTL_MS = 900_000;
 const driverPerfCache = new Map<string, { timestamp: number; result: HttpResult }>();
 const driverPerfInFlight = new Map<string, Promise<HttpResult>>();
 
@@ -627,35 +641,6 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
       spreadsheetId || "1cTLCFfLSKHkuNfkVtFp8d0_O_NcWz67HOazWFHUb3HM"
     }/export?format=csv&gid=${gid || "2040949630"}`;
 
-    const parseCSVRows = (text: string) => {
-      const rows: string[][] = [];
-      let curRow: string[] = [];
-      let curVal = "";
-      let inQuotes = false;
-      for (let i = 0; i < text.length; i++) {
-        const c = text[i];
-        if (c === '"') {
-          inQuotes = !inQuotes;
-        } else if (c === "," && !inQuotes) {
-          curRow.push(curVal.trim());
-          curVal = "";
-        } else if ((c === "\r" || c === "\n") && !inQuotes) {
-          if (c === "\r" && text[i + 1] === "\n") i++;
-          curRow.push(curVal.trim());
-          rows.push(curRow);
-          curRow = [];
-          curVal = "";
-        } else {
-          curVal += c;
-        }
-      }
-      if (curVal || curRow.length > 0) {
-        curRow.push(curVal.trim());
-        rows.push(curRow);
-      }
-      return rows;
-    };
-
     const parsePctValue = (val: any): number | null => {
       if (typeof val === "number") return isNaN(val) ? null : val;
       if (val === null || val === undefined) return null;
@@ -682,7 +667,7 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
       `live:${spreadsheetId}:${gid}`,
       csvUrl,
       [`/tmp/sheet_live_${spreadsheetId}_${gid}.csv`, "/tmp/sheet_helper_live.csv"],
-      300_000,
+      900_000,
       forceRefresh
     );
 
@@ -690,8 +675,9 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
     const sheetHelperList: any[] = [];
 
     let hasUnifiedSheet = false;
-    if (csvText) {
-      const rows = parseCSVRecords(csvText);
+    const rawCsvRowsWithEmpty = csvText ? parseCSVRecords(csvText, true) : [];
+    if (rawCsvRowsWithEmpty.length > 0) {
+      const rows = rawCsvRowsWithEmpty.filter((r) => r.some((c) => c.length > 0));
       const headerRow = rows[0] || [];
       const headerMap: Record<string, number> = {};
       headerRow.forEach((h, idx) => {
@@ -847,7 +833,7 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
       }
 
       if (dataDriverCsv) {
-        const ddRows = parseCSVRows(dataDriverCsv);
+        const ddRows = parseCSVRecords(dataDriverCsv, true);
         for (let idx = 1; idx < ddRows.length; idx++) {
           const row = ddRows[idx];
           if (row[0] && row[1]) {
@@ -885,7 +871,7 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
       }
 
       if (helperCsv) {
-        const helperRows = parseCSVRows(helperCsv);
+        const helperRows = parseCSVRecords(helperCsv, true);
         for (let idx = 1; idx < helperRows.length; idx++) {
           const row = helperRows[idx];
           const idName = row[0] ? row[0].trim() : "";
@@ -1016,8 +1002,8 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
     const topDrivers: any[] = [];
     const bottomDrivers: any[] = [];
 
-    if (csvText) {
-      const rows = parseCSVRows(csvText);
+    if (rawCsvRowsWithEmpty.length > 0) {
+      const rows = rawCsvRowsWithEmpty;
       let inTop5 = false;
       let inBottom3 = false;
 
@@ -1212,14 +1198,17 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
     const helperByRaw = new Map<string, any>();
     const helperById = new Map<string, any>();
     const helperByPureName = new Map<string, any>();
+    const helperByFirstToken = new Map<string, any>();
     for (const h of sheetHelperList) {
       const hRaw = (h.idName || "").toLowerCase().trim();
       const parsedH = splitIdAndName(h.idName || "");
       const hParsedId = parsedH.id.toLowerCase().trim();
       const hPureName = parsedH.name.toLowerCase().trim();
+      const firstTok = hRaw.split(/[\s-]+/)[0]?.trim() || "";
       if (hRaw && !helperByRaw.has(hRaw)) helperByRaw.set(hRaw, h);
       if (hParsedId && !helperById.has(hParsedId)) helperById.set(hParsedId, h);
       if (hPureName && !helperByPureName.has(hPureName)) helperByPureName.set(hPureName, h);
+      if (firstTok && !helperByFirstToken.has(firstTok)) helperByFirstToken.set(firstTok, h);
     }
 
     const matchedWithHelperScores = matchedDrivers
@@ -1235,13 +1224,7 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
           (dParsedId ? helperById.get(dParsedId) : undefined) ||
           (dDirectId ? helperById.get(dDirectId) : undefined) ||
           (dPureName ? helperByPureName.get(dPureName) : undefined) ||
-          sheetHelperList.find((h) => {
-            const hRaw = (h.idName || "").toLowerCase().trim();
-            if (dDirectId && hRaw.startsWith(dDirectId)) return true;
-            if (dRaw && hRaw.includes(dRaw)) return true;
-            if (hRaw && dRaw.includes(hRaw)) return true;
-            return false;
-          });
+          (dDirectId ? helperByFirstToken.get(dDirectId) : undefined);
 
         if (!helperMatch) return null;
 
@@ -1487,7 +1470,7 @@ let sheetHelperResponseCache: { timestamp: number; result: HttpResult } | null =
 let sheetHelperInFlight: Promise<HttpResult> | null = null;
 
 export async function getSheetHelperData(): Promise<HttpResult> {
-  if (sheetHelperResponseCache && Date.now() - sheetHelperResponseCache.timestamp < 300_000) {
+  if (sheetHelperResponseCache && Date.now() - sheetHelperResponseCache.timestamp < 900_000) {
     return sheetHelperResponseCache.result;
   }
   if (sheetHelperInFlight) return sheetHelperInFlight;
@@ -1500,7 +1483,7 @@ export async function getSheetHelperData(): Promise<HttpResult> {
       "sheet_helper:1899483729",
       helperUrl,
       ["/tmp/sheet_helper.csv"],
-      300_000,
+      900_000,
       false
     );
 
@@ -1512,30 +1495,8 @@ export async function getSheetHelperData(): Promise<HttpResult> {
       return isNaN(num) ? 0 : num;
     };
 
-    const parseCSV = (text: string) => {
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-      return lines.map((line) => {
-        const row: string[] = [];
-        let insideQuotes = false;
-        let entry = "";
-        for (let i = 0; i < line.length; i++) {
-          const char = line[i];
-          if (char === '"') {
-            insideQuotes = !insideQuotes;
-          } else if (char === "," && !insideQuotes) {
-            row.push(entry);
-            entry = "";
-          } else {
-            entry += char;
-          }
-        }
-        row.push(entry);
-        return row;
-      });
-    };
-
     const evalMap = await getEvaluatedScoresMap();
-    const parsedRows = parseCSV(helperCsv);
+    const parsedRows = parseCSVRecords(helperCsv);
     const helperDrivers: any[] = [];
     for (let i = 1; i < parsedRows.length; i++) {
       const r = parsedRows[i];
@@ -1611,8 +1572,8 @@ export async function getSheetHelperData(): Promise<HttpResult> {
   return sheetHelperInFlight;
 }
 
-const MOBO_ACTIVITY_MEMORY_TTL_MS = 300_000;
-const MOBO_LATEST_DATE_TTL_MS = 15 * 60_000;
+const MOBO_ACTIVITY_MEMORY_TTL_MS = 900_000;
+const MOBO_LATEST_DATE_TTL_MS = 30 * 60_000;
 const moboActivityCache = new Map<string, { timestamp: number; result: HttpResult }>();
 const moboActivityInFlight = new Map<string, Promise<HttpResult>>();
 let moboLatestDateCache: { timestamp: number; sheetKey: string; latestDate: string } | null = null;
@@ -2215,7 +2176,7 @@ export async function getMasterPerformanceDriverData(params: Record<string, any>
 
   if (!forceRefresh) {
     const cached = masterPerfCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < 300_000) {
+    if (cached && Date.now() - cached.timestamp < 900_000) {
       return cached.result;
     }
     const pending = masterPerfInFlight.get(cacheKey);
@@ -2229,48 +2190,20 @@ export async function getMasterPerformanceDriverData(params: Record<string, any>
         `master_perf_param:${spreadsheetId}`,
         `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=409443244`,
         ["/tmp/user_sheet_parameter.csv"],
-        600_000,
+        900_000,
         forceRefresh
       ),
       fetchSheetCsvCached(
         `master_perf_group:${spreadsheetId}`,
         `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=1216460076`,
         ["/tmp/user_sheet_group_driver.csv"],
-        600_000,
+        900_000,
         forceRefresh
       )
     ]);
 
-    const parseCSV = (text: string) => {
-      const rows: string[][] = [];
-      let curRow: string[] = [];
-      let curVal = "";
-      let inQuotes = false;
-      for (let i = 0; i < text.length; i++) {
-        const c = text[i];
-        if (c === '"') inQuotes = !inQuotes;
-        else if (c === "," && !inQuotes) {
-          curRow.push(curVal.trim());
-          curVal = "";
-        } else if ((c === "\r" || c === "\n") && !inQuotes) {
-          if (c === "\r" && text[i + 1] === "\n") i++;
-          curRow.push(curVal.trim());
-          rows.push(curRow);
-          curRow = [];
-          curVal = "";
-        } else {
-          curVal += c;
-        }
-      }
-      if (curVal || curRow.length > 0) {
-        curRow.push(curVal.trim());
-        rows.push(curRow);
-      }
-      return rows;
-    };
-
-    const paramRows = parseCSV(paramCsv);
-    const groupRows = parseCSV(groupDriverCsv);
+    const paramRows = parseCSVRecords(paramCsv, true);
+    const groupRows = parseCSVRecords(groupDriverCsv, true);
 
     const monthlyPerformance: any[] = [];
     for (let i = 1; i <= 12; i++) {
@@ -2436,7 +2369,7 @@ let masterMoboInFlight: Promise<HttpResult> | null = null;
 
 export async function getMasterMoboActivityData(params: Record<string, any> = {}): Promise<HttpResult> {
   const forceRefresh = params.refresh === "true" || params.refresh === true;
-  if (!forceRefresh && masterMoboCache && Date.now() - masterMoboCache.timestamp < 300_000) {
+  if (!forceRefresh && masterMoboCache && Date.now() - masterMoboCache.timestamp < 900_000) {
     return masterMoboCache.result;
   }
   if (!forceRefresh && masterMoboInFlight) {
@@ -2451,39 +2384,11 @@ export async function getMasterMoboActivityData(params: Record<string, any> = {}
       `master_mobo:${spreadsheetId}:48124589`,
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=48124589`,
       ["/tmp/user_sheet_summ_activity.csv"],
-      600_000,
+      900_000,
       forceRefresh
     );
 
-    const parseCSV = (text: string) => {
-      const rows: string[][] = [];
-      let curRow: string[] = [];
-      let curVal = "";
-      let inQuotes = false;
-      for (let i = 0; i < text.length; i++) {
-        const c = text[i];
-        if (c === '"') inQuotes = !inQuotes;
-        else if (c === "," && !inQuotes) {
-          curRow.push(curVal.trim());
-          curVal = "";
-        } else if ((c === "\r" || c === "\n") && !inQuotes) {
-          if (c === "\r" && text[i + 1] === "\n") i++;
-          curRow.push(curVal.trim());
-          rows.push(curRow);
-          curRow = [];
-          curVal = "";
-        } else {
-          curVal += c;
-        }
-      }
-      if (curVal || curRow.length > 0) {
-        curRow.push(curVal.trim());
-        rows.push(curRow);
-      }
-      return rows;
-    };
-
-    const rows = parseCSV(saCsv);
+    const rows = parseCSVRecords(saCsv, true);
 
     const parsePctNum = (v: string): number => {
       if (!v || v.startsWith("#")) return 0;
@@ -2605,7 +2510,7 @@ export async function getMasterMoboActivityData(params: Record<string, any> = {}
 
 let moboSummaryCache: { timestamp: number; payload: any } | null = null;
 let moboSummaryInFlight: Promise<HttpResult> | null = null;
-const MOBO_SUMMARY_MEMORY_TTL_MS = 300_000;
+const MOBO_SUMMARY_MEMORY_TTL_MS = 900_000;
 
 export async function getMoboSummaryData(params: Record<string, any> = {}): Promise<HttpResult> {
   const forceRefresh = params.refresh === "true" || params.refresh === true;

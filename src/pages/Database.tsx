@@ -1,21 +1,22 @@
 import React, { useState, useEffect } from "react";
 import { Database, RefreshCw, FileSpreadsheet } from "lucide-react";
+import { fetchJsonCached } from "../lib/clientCache";
 
 export default function DatabasePage() {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/sheets/database");
-      const json = await res.json();
-      if (json.success) {
+      const url = `/api/sheets/database${forceRefresh ? "?refresh=true" : ""}`;
+      const json = await fetchJsonCached<any>("sheets_database", url, 900_000, forceRefresh);
+      if (json?.success) {
         setData(json.orders || []);
       } else {
-        setError(json.message || "Failed to fetch data");
+        setError(json?.message || "Failed to fetch data");
       }
     } catch (err) {
       setError("Failed to fetch data");
@@ -25,7 +26,7 @@ export default function DatabasePage() {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, []);
 
   return (
@@ -37,7 +38,7 @@ export default function DatabasePage() {
             Database
           </h1>
           <button
-            onClick={fetchData}
+            onClick={() => fetchData(true)}
             className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white px-4 py-2 rounded-2xl text-xs font-bold transition-all cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />

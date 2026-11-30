@@ -14,6 +14,7 @@ import {
   Activity,
   Award
 } from "lucide-react";
+import { fetchJsonCached } from "../lib/clientCache";
 
 interface MoboSummaryRecord {
   id: string;
@@ -50,12 +51,12 @@ export default function MasterDataMoboActivity() {
   const [selectedGroup, setSelectedGroup] = useState<string>("all");
   const [selectedTreatment, setSelectedTreatment] = useState<string>("all");
 
-  const fetchData = async () => {
+  const fetchData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/sheets/master-data/mobo-activity");
-      const json = await res.json();
-      if (json.success) {
+      const url = `/api/sheets/master-data/mobo-activity${forceRefresh ? "?refresh=true" : ""}`;
+      const json = await fetchJsonCached<any>("master_mobo_activity", url, 900_000, forceRefresh);
+      if (json?.success) {
         setMetadata(json.metadata);
         setRecords(json.records || []);
       }
@@ -67,7 +68,7 @@ export default function MasterDataMoboActivity() {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, []);
 
   // Filtered list
@@ -127,7 +128,7 @@ export default function MasterDataMoboActivity() {
         {/* Action Controls & External Link */}
         <div className="flex items-center gap-2 text-xs">
           <button
-            onClick={fetchData}
+            onClick={() => fetchData(true)}
             disabled={loading}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold transition-all border border-white/20 cursor-pointer"
             title="Refresh Data dari Spreadsheet"

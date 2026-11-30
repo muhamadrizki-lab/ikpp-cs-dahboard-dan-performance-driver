@@ -33,42 +33,59 @@ export interface FormulaRule {
 
 export function parseCSVRecords(csvText: string): string[][] {
   const records: string[][] = [];
+  const len = csvText.length;
   let currentRecord: string[] = [];
-  let currentCell = "";
+  let parts: string[] = [];
+  let cellStart = 0;
   let inQuotes = false;
+  let hasNonEmpty = false;
 
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
+  const flushCell = (endIdx: number) => {
+    const raw =
+      parts.length > 0
+        ? parts.join("") + csvText.slice(cellStart, endIdx)
+        : csvText.slice(cellStart, endIdx);
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) hasNonEmpty = true;
+    currentRecord.push(trimmed);
+    parts = [];
+  };
 
-    if (char === '"') {
-      if (inQuotes && nextChar === '"') {
-        currentCell += '"';
+  for (let i = 0; i < len; i++) {
+    const code = csvText.charCodeAt(i);
+
+    if (code === 34) {
+      // '"'
+      if (i > cellStart) parts.push(csvText.slice(cellStart, i));
+      if (inQuotes && csvText.charCodeAt(i + 1) === 34) {
+        parts.push('"');
         i++;
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (char === "," && !inQuotes) {
-      currentRecord.push(currentCell.trim());
-      currentCell = "";
-    } else if ((char === "\r" || char === "\n") && !inQuotes) {
-      if (char === "\r" && nextChar === "\n") {
+      cellStart = i + 1;
+    } else if (code === 44 && !inQuotes) {
+      // ','
+      flushCell(i);
+      cellStart = i + 1;
+    } else if ((code === 13 || code === 10) && !inQuotes) {
+      // '\r' or '\n'
+      flushCell(i);
+      if (code === 13 && csvText.charCodeAt(i + 1) === 10) {
         i++;
       }
-      currentRecord.push(currentCell.trim());
-      if (currentRecord.some((cell) => cell.length > 0)) {
+      cellStart = i + 1;
+      if (hasNonEmpty) {
         records.push(currentRecord);
       }
       currentRecord = [];
-      currentCell = "";
-    } else {
-      currentCell += char;
+      hasNonEmpty = false;
     }
   }
 
-  if (currentCell.length > 0 || currentRecord.length > 0) {
-    currentRecord.push(currentCell.trim());
-    if (currentRecord.some((cell) => cell.length > 0)) {
+  if (cellStart < len || parts.length > 0 || currentRecord.length > 0) {
+    flushCell(len);
+    if (hasNonEmpty) {
       records.push(currentRecord);
     }
   }
@@ -656,13 +673,352 @@ export function parseSpreadsheetInfo(inputUrlOrId: string, defaultGid = GID_POOL
   return { spreadsheetId, gid };
 }
 
-const SHEET_ENGINE_CACHE_TTL_MS = 300_000;
+const SHEET_ENGINE_CACHE_TTL_MS = 900_000;
 const SHEET_ENGINE_CACHE_MAX = 15;
 const sheetEngineCache = new Map<string, { timestamp: number; data: any }>();
 const sheetEngineInFlight = new Map<string, Promise<any>>();
 
 let executedMapCache: { timestamp: number; map: Map<string, any> } | null = null;
 let executedMapInFlight: Promise<Map<string, any>> | null = null;
+
+function buildRawRecordGetter(headers: string[]) {
+  const lowerHeaders = headers.map((h) => h.toLowerCase().trim());
+
+  const resolveCandidateIndices = (
+    exactOrMappedField?: string,
+    colIndexFallback?: number[],
+    ...possibleKeys: string[]
+  ): number[] => {
+    const indices: number[] = [];
+    const pushIfNew = (idx: number) => {
+      if (idx >= 0 && !indices.includes(idx)) indices.push(idx);
+    };
+
+    if (exactOrMappedField && exactOrMappedField.trim()) {
+      const target = exactOrMappedField.trim().toLowerCase();
+      pushIfNew(lowerHeaders.findIndex((h) => h === target));
+      pushIfNew(lowerHeaders.findIndex((h) => h.includes(target)));
+    }
+
+    for (const pk of possibleKeys) {
+      const target = pk.toLowerCase().trim();
+      pushIfNew(lowerHeaders.findIndex((h) => h === target));
+    }
+
+    for (const pk of possibleKeys) {
+      const target = pk.toLowerCase().trim();
+      if (target.length < 3) continue;
+      pushIfNew(lowerHeaders.findIndex((h) => h.includes(target)));
+    }
+
+    if (colIndexFallback && colIndexFallback.length > 0) {
+      for (const idx of colIndexFallback) {
+        pushIfNew(idx);
+      }
+    }
+
+    return indices;
+  };
+
+  const specs = {
+    idExecute: resolveCandidateIndices("id order execute", [1], "id_order_execute", "id execute"),
+    idPooling: resolveCandidateIndices("id pooling order", [2], "id_pooling_order", "id pooling"),
+    noJobOrder: resolveCandidateIndices(
+      "no job order",
+      [5, 4, 6],
+      "no job order",
+      "no. job order",
+      "no_job_order",
+      "job order no",
+      "job order number",
+      "no. job",
+      "no spk",
+      "no order"
+    ),
+    rawPickUp: resolveCandidateIndices(
+      "pick up location",
+      [10, 13, 18, 19, 20],
+      "pick up location",
+      "pickup location",
+      "pick up",
+      "address loading point",
+      "lokasi asal",
+      "lokasi muat"
+    ),
+    rawDrop: resolveCandidateIndices(
+      "drop of location",
+      [21, 22, 23],
+      "drop of location",
+      "drop location",
+      "address unloading point",
+      "lokasi tujuan"
+    ),
+    rawCsvOrigin: resolveCandidateIndices("origin", [10, 13, 18, 19], "origin", "asal"),
+    rawCsvDest: resolveCandidateIndices("destination", [21, 23], "destination", "tujuan"),
+    bookingDate: resolveCandidateIndices("booking date", [], "tgl booking", "tgl order", "date"),
+    requestStuffing: resolveCandidateIndices(
+      "request stuffing / stripping / ondock",
+      [17, 18, 19, 16],
+      "request stuffing / stripping / ondock",
+      "stuffing / stripping / ondock",
+      "tuffing / stripping / ondock",
+      "stuffing/stripping/ondock",
+      "request stuffing",
+      "stuffing",
+      "stripping",
+      "ondock"
+    ),
+    notes: resolveCandidateIndices("notes", [32, 31], "catatan", "keterangan"),
+    commercialRoute: resolveCandidateIndices(
+      "commercial route",
+      [24, 25, 23],
+      "commercial route",
+      "commercial_route",
+      "route commercial",
+      "rute komersial"
+    ),
+    rawStatusPooling: resolveCandidateIndices(
+      "status pooling",
+      [30, 31, 32],
+      "status pooling",
+      "status_pooling",
+      "status pooling order",
+      "status_pooling_order",
+      "status pool",
+      "pooling status"
+    )
+  };
+
+  return (mapping?: ColumnMapping) => {
+    const idFallback = resolveCandidateIndices(mapping?.idField, [0], "id order", "order_id", "id");
+    const typeIndices = resolveCandidateIndices(
+      mapping?.typeField,
+      [16, 17, 15],
+      "freight type",
+      "freight_type",
+      "order type",
+      "tipe order",
+      "tipe freight",
+      "tipe",
+      "type",
+      "jenis"
+    );
+    const customerIndices = resolveCandidateIndices(
+      mapping?.customerField,
+      [7, 6, 8],
+      "customer",
+      "pelanggan",
+      "client",
+      "pt",
+      "nama pelanggan"
+    );
+    const unitTypeIndices = resolveCandidateIndices(
+      mapping?.unitTypeField,
+      [14, 15],
+      "unit type",
+      "tipe unit",
+      "unit",
+      "trailer",
+      "armada"
+    );
+    const lastUpdateCSIndices = resolveCandidateIndices(
+      mapping?.lastUpdateCSField,
+      [58, 57, 59, 30, 29, 31, 28],
+      "bg last update cs",
+      "last update cs",
+      "last_update_cs",
+      "update cs",
+      "cs update",
+      "status cdo",
+      "status_cdo",
+      "last update"
+    );
+    const etaIndices = resolveCandidateIndices(
+      mapping?.etaField,
+      [11, 50, 51, 7],
+      "estimate req dlv date",
+      "estimate req",
+      "dlv date",
+      "eta",
+      "estimasi",
+      "tanggal",
+      "date",
+      "jadwal"
+    );
+    const qtyIndices = resolveCandidateIndices(
+      mapping?.quantityField,
+      [15, 14, 16],
+      "quantity",
+      "qty",
+      "jumlah",
+      "total quantity"
+    );
+    const driverIndices = resolveCandidateIndices(
+      mapping?.driverField,
+      [30, 59, 51],
+      "id - driver name",
+      "driver name",
+      "driver_name",
+      "driver",
+      "supir",
+      "pengemudi"
+    );
+    const vehiclePlateIndices = resolveCandidateIndices(
+      mapping?.vehiclePlateField,
+      [29, 28, 40, 60, 52],
+      "nopol",
+      "plat",
+      "nopol dedicated",
+      "mirror nopol",
+      "vehicle",
+      "unit id"
+    );
+    const statusRealtimeIndices = resolveCandidateIndices(
+      mapping?.statusRealtimeField,
+      [31, 55, 13, 10],
+      "status realtime",
+      "status_realtime",
+      "realtime status",
+      "lokasi muat",
+      "origin"
+    );
+
+    const pick = (rowValues: string[], candidateIndices: number[]): string => {
+      for (let i = 0; i < candidateIndices.length; i++) {
+        const val = rowValues[candidateIndices[i]];
+        if (val !== undefined && val !== "") {
+          const trimmed = val.trim();
+          if (trimmed !== "") return trimmed;
+        }
+      }
+      return "";
+    };
+
+    return (rowValues: string[], index: number, sourceName: string, sourceUrl: string): Order => {
+      const idExecute = pick(rowValues, specs.idExecute);
+      const idPooling = pick(rowValues, specs.idPooling);
+      const id =
+        idExecute ||
+        idPooling ||
+        pick(rowValues, idFallback) ||
+        `ORD-GS-${String(index + 1).padStart(3, "0")}`;
+      const poolingId = idPooling || (id.includes(".") ? id.split(".")[0] : id);
+
+      const rawNoJobOrder = pick(rowValues, specs.noJobOrder);
+      const isJobTypeStr =
+        !rawNoJobOrder ||
+        /trip basis|reguler|emkl|trucking|rtb|type|jenis/i.test(rawNoJobOrder);
+      const noJobOrder = !isJobTypeStr ? rawNoJobOrder : idPooling || idExecute || id;
+
+      const rawType = pick(rowValues, typeIndices).toLowerCase();
+      let type: OrderType = "ekspor";
+      if (rawType.includes("impor") || rawType.includes("import")) type = "impor";
+      else if (rawType.includes("repo") || rawType.includes("relokasi")) type = "repo";
+
+      const customer = pick(rowValues, customerIndices) || "PT Indah Kiat Pulp & Paper";
+      const rawPickUp = pick(rowValues, specs.rawPickUp);
+      const rawDrop = pick(rowValues, specs.rawDrop);
+      const rawCsvOrigin = pick(rowValues, specs.rawCsvOrigin);
+      const rawCsvDest = pick(rowValues, specs.rawCsvDest);
+
+      let origin = "";
+      if (rawPickUp) {
+        origin = rawPickUp;
+      } else if (rawCsvOrigin && rawCsvOrigin.toUpperCase() !== "ORIGIN") {
+        origin = rawCsvOrigin;
+      }
+      if (!origin) origin = "IKK Karawang";
+
+      let destination = "";
+      if (rawCsvDest && rawCsvDest.toUpperCase() !== "DESTINATION") {
+        destination = rawCsvDest;
+      }
+      if (!destination && rawDrop) {
+        const dUpper = rawDrop.toUpperCase();
+        if (dUpper.includes("UTC")) destination = "UTC";
+        else if (dUpper.includes("BSA")) destination = "BSA";
+        else if (dUpper.includes("NPCT 1") || dUpper.includes("NPCT1")) destination = "NPCT 1";
+        else if (dUpper.includes("KOJA")) destination = "KOJA";
+        else if (dUpper.includes("PDT")) destination = "DEPO PDT";
+        else destination = rawDrop;
+      }
+      if (!destination) destination = "Tj. Priok Port";
+
+      const unitType = pick(rowValues, unitTypeIndices) || "Trailer 4x2 40ft";
+      const lastUpdateCS = pick(rowValues, lastUpdateCSIndices) || "WAITING CONFIRM";
+      const { status } = resolveCSStatus(lastUpdateCS);
+      const eta = pick(rowValues, etaIndices);
+      const bookingDate = pick(rowValues, specs.bookingDate) || "22 Jul 2026";
+      const requestStuffing = pick(rowValues, specs.requestStuffing);
+      const parsedQty = parseInt(pick(rowValues, qtyIndices), 10);
+      const quantity = !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1;
+      const driver = cleanDriver(pick(rowValues, driverIndices));
+      const vehiclePlate = cleanVehiclePlate(pick(rowValues, vehiclePlateIndices));
+      const statusRealtime = pick(rowValues, statusRealtimeIndices);
+      const notes = pick(rowValues, specs.notes);
+      const commercialRoute = pick(rowValues, specs.commercialRoute);
+      const rawStatusPooling = pick(rowValues, specs.rawStatusPooling);
+
+      let statusPooling = "NEED ACTION";
+      if (rawStatusPooling) {
+        const upper = rawStatusPooling.toUpperCase();
+        if (upper.includes("CANCEL") || upper.includes("BATAL") || upper.includes("MISSED")) {
+          statusPooling = "CANCEL";
+        } else if (
+          upper.includes("NEED") ||
+          upper.includes("ACTION") ||
+          upper.includes("DRAFT") ||
+          upper.includes("PENDING") ||
+          upper.includes("WAIT")
+        ) {
+          statusPooling = "NEED ACTION";
+        } else if (upper.includes("CONFIRM") || upper.includes("DONE") || upper.includes("OK")) {
+          statusPooling = "CONFIRM";
+        }
+      }
+
+      const { freightType, freightType2 } = deriveFreightTypes(
+        commercialRoute,
+        rawPickUp || origin,
+        rawDrop || destination,
+        notes
+      );
+
+      if (freightType2 === "REPO EMPTY") type = "repo_empty";
+      else if (freightType2 === "REPO FULL") type = "repo_full";
+      else if (freightType2 === "IMPORT") type = "impor";
+      else type = "ekspor";
+
+      return {
+        id,
+        poolingId,
+        noJobOrder,
+        commercialRoute,
+        statusPooling,
+        type,
+        freightType,
+        freightType2,
+        customer,
+        origin: origin || "IKK Karawang",
+        destination,
+        unitType,
+        status,
+        eta,
+        bookingDate,
+        quantity,
+        driver,
+        vehiclePlate,
+        statusRealtime: statusRealtime || "",
+        requestStuffing: requestStuffing || "",
+        notes,
+        lastUpdateCS,
+        source: "Google Sheet",
+        sourceSheetName: sourceName,
+        sourceUrl
+      };
+    };
+  };
+}
 
 export async function fetchSheetData(source: {
   url: string;
@@ -733,30 +1089,70 @@ export async function fetchSheetData(source: {
       );
     }
 
-    const { headers, rows } = parseCSV(
-      csvContent,
-      source.headerRowIndex ?? source.columnMapping?.headerRowIndex
-    );
+    const customHeaderRowIndex = source.headerRowIndex ?? source.columnMapping?.headerRowIndex;
+    const records = parseCSVRecords(csvContent);
+    const sourceName = source.name || "Google Sheet";
+    const resolvedSourceUrl =
+      source.url ||
+      `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${gid}`;
 
-    const orders = rows.map((row, idx) => {
-      const order = mapSpreadsheetRowToOrder(
-        row,
-        idx,
-        source.columnMapping,
-        source.formulaRules
-      );
-      return {
-        ...order,
-        sourceSheetName: source.name || "Google Sheet",
-        sourceUrl:
-          source.url ||
-          `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${gid}`
-      };
-    });
+    let headers: string[] = [];
+    const orders: Order[] = [];
+
+    if (records.length > 0) {
+      let dataStartIndex = 1;
+      if (typeof customHeaderRowIndex === "number" && customHeaderRowIndex >= 0) {
+        dataStartIndex = customHeaderRowIndex + 1;
+      } else {
+        for (let i = 0; i < Math.min(records.length, 10); i++) {
+          const row = records[i];
+          if (
+            row &&
+            row.some(
+              (cell) =>
+                /^sm-d\d+/i.test(cell) ||
+                /^ord-\d+/i.test(cell) ||
+                (cell.length > 3 && /^\d+$/.test(row[0]) && i > 0)
+            )
+          ) {
+            dataStartIndex = i;
+            break;
+          }
+        }
+      }
+
+      const maxCols = Math.max(...records.slice(0, dataStartIndex).map((r) => r.length));
+      for (let col = 0; col < maxCols; col++) {
+        const parts: string[] = [];
+        for (let r = 0; r < dataStartIndex; r++) {
+          const val = records[r]?.[col];
+          if (val && !parts.some((p) => p.toLowerCase() === val.toLowerCase())) {
+            parts.push(val.replace(/[\r\n]+/g, " ").trim());
+          }
+        }
+        headers.push(parts.join(" ").trim() || `Kolom ${col + 1}`);
+      }
+
+      const mapRowFast = buildRawRecordGetter(headers)(source.columnMapping);
+      let rowIdx = 0;
+      for (let i = dataStartIndex; i < records.length; i++) {
+        const values = records[i];
+        if (!values || values.length === 0) continue;
+        let hasVal = false;
+        for (let c = 0; c < values.length; c++) {
+          if (values[c]) {
+            hasVal = true;
+            break;
+          }
+        }
+        if (!hasVal) continue;
+        orders.push(mapRowFast(values, rowIdx++, sourceName, resolvedSourceUrl));
+      }
+    }
 
     const result = {
       sheetId: source.id || spreadsheetId,
-      sheetName: source.name || "Google Sheet",
+      sheetName: sourceName,
       spreadsheetId,
       gid,
       headers,

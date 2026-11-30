@@ -51,6 +51,7 @@ import MasterDataPerformanceDriver from "./MasterDataPerformanceDriver";
 import MasterDataMoboActivity from "./MasterDataMoboActivity";
 import DatabasePage from "./Database";
 import { PANCARAN_LOGO_DATA_URL } from "../assets/logo";
+import { fetchJsonCached } from "../lib/clientCache";
 
 export interface GarageGroupMapping {
   garage: string;
@@ -112,7 +113,7 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
   const [isLoading, setIsLoading] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const [isRealtimeActive, setIsRealtimeActive] = useState<boolean>(true);
-  const [syncCountdown, setSyncCountdown] = useState<number>(300);
+  const [syncCountdown, setSyncCountdown] = useState<number>(900);
   const [sheetConnectionStatus, setSheetConnectionStatus] = useState<"connected" | "restricted" | "syncing">("connected");
   const spreadsheetUrl = "https://docs.google.com/spreadsheets/d/1cTLCFfLSKHkuNfkVtFp8d0_O_NcWz67HOazWFHUb3HM/edit?gid=2040949630#gid=2040949630";
 
@@ -298,6 +299,20 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
 
     const matchedHelperItems: any[] = [];
 
+    const byRaw = new Map<string, any>();
+    const byParsedId = new Map<string, any>();
+    const byPureName = new Map<string, any>();
+    const parsedHelpers = helperList.map((h) => {
+      const hRaw = (h.idName || h.name || "").toLowerCase().trim();
+      const parsedH = splitIdAndName(h.idName || h.name || "");
+      const hParsedId = parsedH.id.toLowerCase().trim();
+      const hPureName = parsedH.name.toLowerCase().trim();
+      if (hRaw && !byRaw.has(hRaw)) byRaw.set(hRaw, h);
+      if (hParsedId && !byParsedId.has(hParsedId)) byParsedId.set(hParsedId, h);
+      if (hPureName && !byPureName.has(hPureName)) byPureName.set(hPureName, h);
+      return { h, hRaw, hParsedId, hPureName };
+    });
+
     filteredDrivers.forEach((driver) => {
       const dRaw = (driver.name || "").toLowerCase().trim();
       const dDirectId = (driver.id || "").toLowerCase().trim();
@@ -305,31 +320,21 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
       const dParsedId = parsedD.id.toLowerCase().trim() || dDirectId;
       const dPureName = parsedD.name.toLowerCase().trim();
 
-      const helperMatch = helperList.find((h) => {
-        const hRaw = (h.idName || h.name || "").toLowerCase().trim();
-        const parsedH = splitIdAndName(h.idName || h.name || "");
-        const hParsedId = parsedH.id.toLowerCase().trim();
-        const hPureName = parsedH.name.toLowerCase().trim();
+      let helperMatch =
+        (dRaw ? byRaw.get(dRaw) : undefined) ||
+        (dParsedId ? byParsedId.get(dParsedId) : undefined) ||
+        (dPureName ? byPureName.get(dPureName) : undefined);
 
-        // 1. Exact string match (trimmed, case-insensitive)
-        if (hRaw === dRaw) return true;
-
-        // 2. ID matching (if both have numeric/string ID)
-        if (dParsedId && hParsedId && dParsedId === hParsedId) return true;
-        if (dDirectId && hRaw.startsWith(dDirectId)) return true;
-        if (hParsedId && dRaw.startsWith(hParsedId)) return true;
-
-        // 3. Pure name matching (if ID prefix failed or differs)
-        if (dPureName && hPureName && (dPureName === hPureName || hPureName.includes(dPureName) || dPureName.includes(hPureName))) {
-          return true;
-        }
-
-        // 4. Substring fallback
-        if (dRaw && hRaw.includes(dRaw)) return true;
-        if (hRaw && dRaw.includes(hRaw)) return true;
-
-        return false;
-      });
+      if (!helperMatch) {
+        helperMatch = parsedHelpers.find(({ hRaw, hParsedId, hPureName }) => {
+          if (dDirectId && hRaw.startsWith(dDirectId)) return true;
+          if (hParsedId && dRaw.startsWith(hParsedId)) return true;
+          if (dPureName && hPureName && (hPureName.includes(dPureName) || dPureName.includes(hPureName))) return true;
+          if (dRaw && hRaw.includes(dRaw)) return true;
+          if (hRaw && dRaw.includes(hRaw)) return true;
+          return false;
+        })?.h;
+      }
 
       if (helperMatch) {
         // Parse Kolom C sampai Kolom H
@@ -1051,52 +1056,50 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
       if (forceRefresh) {
         query.set("refresh", "true");
       }
-      const res = await fetch(`/api/sheets/driver-performance?${query.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          if (data.source === "live_google_sheets") {
-            setSheetConnectionStatus("connected");
-          } else if (data.accessStatus === "requires_share_permission") {
-            setSheetConnectionStatus("restricted");
-          }
-          setLastSyncTime(
-            new Date().toLocaleTimeString("id-ID", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit"
-            })
-          );
-          setSyncCountdown(300);
-          if (data.masterDropdowns) {
-            setMasterDropdowns(data.masterDropdowns);
-          }
-          if (Array.isArray(data.allDrivers)) {
-            setRawDrivers(data.allDrivers);
-          }
-          let helpers = Array.isArray(data.sheetHelperDrivers) && data.sheetHelperDrivers.length > 0 ? data.sheetHelperDrivers : [];
-          if (helpers.length === 0 && (!Array.isArray(data.allDrivers) || data.allDrivers.length === 0)) {
-            try {
-              const dRes = await fetch(`/api/drivers?url=${encodeURIComponent(spreadsheetUrl)}`);
-              if (dRes.ok) {
-                const dJson = await dRes.json();
-                if (dJson.success && Array.isArray(dJson.data) && dJson.data.length > 0) {
-                  helpers = dJson.data;
-                  if (dJson.accessStatus === "requires_share_permission") {
-                    setSheetConnectionStatus("restricted");
-                  }
-                }
-              }
-            } catch (dErr) {
-              console.warn("Could not fallback to /api/drivers:", dErr);
-            }
-          }
-          if (helpers.length > 0) {
-            setSheetHelperDrivers(helpers);
-          }
-          // After data is loaded, apply filter immediately
-          applyDriverFilter(entity, garage, groupDriver, data.allDrivers, helpers);
+      const apiUrl = `/api/sheets/driver-performance?${query.toString()}`;
+      const data = await fetchJsonCached<any>(`driver_perf:${spreadsheetUrl}`, apiUrl, 900_000, forceRefresh);
+      if (data && data.success) {
+        if (data.source === "live_google_sheets") {
+          setSheetConnectionStatus("connected");
+        } else if (data.accessStatus === "requires_share_permission") {
+          setSheetConnectionStatus("restricted");
         }
+        setLastSyncTime(
+          new Date().toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          })
+        );
+        setSyncCountdown(900);
+        if (data.masterDropdowns) {
+          setMasterDropdowns(data.masterDropdowns);
+        }
+        if (Array.isArray(data.allDrivers)) {
+          setRawDrivers(data.allDrivers);
+        }
+        let helpers = Array.isArray(data.sheetHelperDrivers) && data.sheetHelperDrivers.length > 0 ? data.sheetHelperDrivers : [];
+        if (helpers.length === 0 && (!Array.isArray(data.allDrivers) || data.allDrivers.length === 0)) {
+          try {
+            const dUrl = `/api/drivers?url=${encodeURIComponent(spreadsheetUrl)}${forceRefresh ? "&refresh=true" : ""}`;
+            const dJson = await fetchJsonCached<any>(`drivers_helper:${spreadsheetUrl}`, dUrl, 900_000, forceRefresh);
+            if (dJson?.success && Array.isArray(dJson.data) && dJson.data.length > 0) {
+              helpers = dJson.data;
+              if (dJson.accessStatus === "requires_share_permission") {
+                setSheetConnectionStatus("restricted");
+              }
+            }
+          } catch (dErr) {
+            console.warn("Could not fallback to /api/drivers:", dErr);
+          }
+        }
+        if (helpers.length > 0) {
+          setSheetHelperDrivers(helpers);
+        }
+        const targetEntity = entityParam !== undefined ? entityParam : entity;
+        const targetGarage = garageParam !== undefined ? garageParam : garage;
+        const targetGroup = groupParam !== undefined ? groupParam : groupDriver;
+        applyDriverFilter(targetEntity, targetGarage, targetGroup, data.allDrivers, helpers);
       }
     } catch (err) {
       console.error("Failed to fetch driver performance from spreadsheet:", err);
@@ -1109,7 +1112,7 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
     fetchDriverPerformance(true);
   }, []);
 
-  // Automatic background synchronization every 300 seconds (paused when hidden or idle >20m)
+  // Automatic background synchronization every 900 seconds / 15m (paused when hidden or idle >10m)
   useEffect(() => {
     if (!isRealtimeActive) return;
 
@@ -1122,15 +1125,15 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
 
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      if (Date.now() - lastActivityAt > 20 * 60 * 1000) return;
+      if (Date.now() - lastActivityAt > 10 * 60 * 1000) return;
       setSyncCountdown((prev) => {
-        if (prev <= 15) {
+        if (prev <= 60) {
           fetchDriverPerformance(false);
-          return 300;
+          return 900;
         }
-        return prev - 15;
+        return prev - 60;
       });
-    }, 15000);
+    }, 60000);
 
     return () => {
       clearInterval(timer);

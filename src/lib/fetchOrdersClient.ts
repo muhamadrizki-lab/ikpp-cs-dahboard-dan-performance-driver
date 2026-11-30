@@ -1,4 +1,5 @@
 import { Order } from "../types";
+import { getCachedJson, setCachedJson } from "./clientCache";
 import {
   SPREADSHEET_ID,
   GID_POOLING,
@@ -12,14 +13,25 @@ import {
   cleanDriver
 } from "./sheetsEngine";
 
-async function fetchSinarmasLookupMap(): Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> {
-  const sinarmasMap = new Map<string, { unit: string; driver: string; location: string; eta: string }>();
-  try {
-    const lookupUrl = "https://docs.google.com/spreadsheets/d/1UFHKYi9YaRsUbz5f87IH3TySGYC2vVdkJgZDXAR666I/export?format=csv&gid=449456534";
-    const lookupRes = await fetch(lookupUrl);
-    if (lookupRes.ok) {
-      const csvText = await lookupRes.text();
-      const records = parseCSVRecords(csvText);
+const ORDERS_CLIENT_CACHE_TTL_MS = 900_000;
+let sinarmasLookupCache: { timestamp: number; data: Map<string, { unit: string; driver: string; location: string; eta: string }> } | null = null;
+let sinarmasLookupInFlight: Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> | null = null;
+
+async function fetchSinarmasLookupMap(forceRefresh = false): Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> {
+  if (!forceRefresh && sinarmasLookupCache && Date.now() - sinarmasLookupCache.timestamp < ORDERS_CLIENT_CACHE_TTL_MS) {
+    return sinarmasLookupCache.data;
+  }
+  if (!forceRefresh && sinarmasLookupInFlight) {
+    return sinarmasLookupInFlight;
+  }
+  const promise = (async () => {
+    const sinarmasMap = new Map<string, { unit: string; driver: string; location: string; eta: string }>();
+    try {
+      const lookupUrl = "https://docs.google.com/spreadsheets/d/1UFHKYi9YaRsUbz5f87IH3TySGYC2vVdkJgZDXAR666I/export?format=csv&gid=449456534";
+      const lookupRes = await fetch(lookupUrl);
+      if (lookupRes.ok) {
+        const csvText = await lookupRes.text();
+        const records = parseCSVRecords(csvText);
 
       const headers = records[0] ? records[0].map(h => (h || "").trim().toUpperCase()) : [];
       let nopolIdx = headers.findIndex(h => h === "NOPOL" || h === "NOPOL DEDICATED" || h === "MIRROR NOPOL");
@@ -58,38 +70,56 @@ async function fetchSinarmasLookupMap(): Promise<Map<string, { unit: string; dri
           eta: etaVal
         });
       }
+      if (sinarmasMap.size > 0) {
+        sinarmasLookupCache = { timestamp: Date.now(), data: sinarmasMap };
+      }
     }
   } catch (err) {
     console.warn("Sinarmas lookup fetch error on client:", err);
   }
   return sinarmasMap;
+  })();
+  sinarmasLookupInFlight = promise.finally(() => {
+    sinarmasLookupInFlight = null;
+  });
+  return sinarmasLookupInFlight;
 }
 
-const CLIENT_CACHE_TTL_MS = 180000;
+const CLIENT_CACHE_TTL_MS = 900_000;
+const ORDERS_CACHE_KEY = "orders:pooling";
+const EXECUTED_CACHE_KEY = "orders:executed";
 let liveOrdersCache: { timestamp: number; data: Order[] } | null = null;
 let liveOrdersInFlight: Promise<Order[]> | null = null;
 let executedShipmentsCache: { timestamp: number; data: Order[] } | null = null;
 let executedShipmentsInFlight: Promise<Order[]> | null = null;
 
 export async function fetchLiveOrdersClient(forceRefresh = false): Promise<Order[]> {
-  if (!forceRefresh && liveOrdersCache && Date.now() - liveOrdersCache.timestamp < CLIENT_CACHE_TTL_MS) {
-    return liveOrdersCache.data;
-  }
-  if (!forceRefresh && liveOrdersInFlight) {
-    return liveOrdersInFlight;
+  if (!forceRefresh) {
+    if (liveOrdersCache && Date.now() - liveOrdersCache.timestamp < CLIENT_CACHE_TTL_MS) {
+      return liveOrdersCache.data;
+    }
+    const stored = getCachedJson<Order[]>(ORDERS_CACHE_KEY, CLIENT_CACHE_TTL_MS);
+    if (stored && stored.length > 0) {
+      liveOrdersCache = { timestamp: Date.now(), data: stored };
+      return stored;
+    }
+    if (liveOrdersInFlight) {
+      return liveOrdersInFlight;
+    }
   }
 
   const run = async (): Promise<Order[]> => {
     // 1st Attempt: Server API endpoint (Express backend in dev / Cloud Run OR Vercel Serverless Function)
     try {
       const apiUrl = forceRefresh ? "/api/sheets/orders?refresh=true" : "/api/sheets/orders";
-      const res = await fetch(apiUrl);
+      const res = await fetch(apiUrl, forceRefresh ? { cache: "no-store" } : undefined);
       if (res.ok) {
         const contentType = res.headers.get("content-type") || "";
         if (contentType.includes("application/json")) {
           const json = await res.json();
           if (json.success && Array.isArray(json.orders) && json.orders.length > 0) {
             liveOrdersCache = { timestamp: Date.now(), data: json.orders };
+            setCachedJson(ORDERS_CACHE_KEY, json.orders);
             return json.orders;
           }
         }
@@ -103,15 +133,17 @@ export async function fetchLiveOrdersClient(forceRefresh = false): Promise<Order
       const [poolingResult, executedMap] = await Promise.all([
         fetchSheetData({
           name: "POOLING SINARMAS",
-          url: `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/edit?gid=${GID_POOLING}`
+          url: `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/edit?gid=${GID_POOLING}`,
+          forceRefresh
         }),
-        getExecutedLookupMap()
+        getExecutedLookupMap(forceRefresh)
       ]);
 
       if (poolingResult && Array.isArray(poolingResult.orders) && poolingResult.orders.length > 0) {
         const enriched = enrichAndDeduplicateOrders(poolingResult.orders as Order[], executedMap);
         if (enriched.length > 0) {
           liveOrdersCache = { timestamp: Date.now(), data: enriched };
+          setCachedJson(ORDERS_CACHE_KEY, enriched);
           return enriched;
         }
       }
@@ -130,24 +162,32 @@ export async function fetchLiveOrdersClient(forceRefresh = false): Promise<Order
 }
 
 export async function fetchExecutedShipmentsClient(forceRefresh = false): Promise<Order[]> {
-  if (!forceRefresh && executedShipmentsCache && Date.now() - executedShipmentsCache.timestamp < CLIENT_CACHE_TTL_MS) {
-    return executedShipmentsCache.data;
-  }
-  if (!forceRefresh && executedShipmentsInFlight) {
-    return executedShipmentsInFlight;
+  if (!forceRefresh) {
+    if (executedShipmentsCache && Date.now() - executedShipmentsCache.timestamp < CLIENT_CACHE_TTL_MS) {
+      return executedShipmentsCache.data;
+    }
+    const stored = getCachedJson<Order[]>(EXECUTED_CACHE_KEY, CLIENT_CACHE_TTL_MS);
+    if (stored && stored.length > 0) {
+      executedShipmentsCache = { timestamp: Date.now(), data: stored };
+      return stored;
+    }
+    if (executedShipmentsInFlight) {
+      return executedShipmentsInFlight;
+    }
   }
 
   const run = async (): Promise<Order[]> => {
     // 1st Attempt: Server API endpoint
     try {
       const apiUrl = forceRefresh ? "/api/sheets/executed?refresh=true" : "/api/sheets/executed";
-      const res = await fetch(apiUrl);
+      const res = await fetch(apiUrl, forceRefresh ? { cache: "no-store" } : undefined);
       if (res.ok) {
         const contentType = res.headers.get("content-type") || "";
         if (contentType.includes("application/json")) {
           const json = await res.json();
           if (json.success && Array.isArray(json.orders) && json.orders.length > 0) {
             executedShipmentsCache = { timestamp: Date.now(), data: json.orders };
+            setCachedJson(EXECUTED_CACHE_KEY, json.orders);
             return json.orders;
           }
         }
@@ -161,9 +201,10 @@ export async function fetchExecutedShipmentsClient(forceRefresh = false): Promis
       const [executedSheet, sinarmasMap] = await Promise.all([
         fetchSheetData({
           name: "EXECUTED SINARMAS",
-          url: `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/edit?gid=${GID_EXECUTED}`
+          url: `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/edit?gid=${GID_EXECUTED}`,
+          forceRefresh
         }),
-        fetchSinarmasLookupMap()
+        fetchSinarmasLookupMap(forceRefresh)
       ]);
 
       if (executedSheet && Array.isArray(executedSheet.orders) && executedSheet.orders.length > 0) {
@@ -196,6 +237,7 @@ export async function fetchExecutedShipmentsClient(forceRefresh = false): Promis
 
         if (validExecuted.length > 0) {
           executedShipmentsCache = { timestamp: Date.now(), data: validExecuted };
+          setCachedJson(EXECUTED_CACHE_KEY, validExecuted);
           return validExecuted;
         }
       }

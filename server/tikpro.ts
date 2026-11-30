@@ -10,7 +10,10 @@ interface CacheEntry {
 
 let cachedMirrorData: CacheEntry | null = null;
 let tikproInFlight: Promise<any> | null = null;
-const CACHE_TTL_MS = 300000; // 5 minutes cache
+const CACHE_TTL_MS = 900000; // 15 minutes cache
+
+const TOKEN_TTL_MS = 3_000_000; // 50 minutes (Firebase tokens valid 60m)
+const firebaseTokenCache = new Map<string, { idToken: string; expiresAt: number }>();
 
 const STANDARD_STATUS_KEYS = [
   { key: "TERSEDIA", label: "TERSEDIA", aliases: ["TERSEDIA", "Tersedia", "STANDBY"] },
@@ -29,7 +32,15 @@ const STANDARD_STATUS_KEYS = [
   { key: "TUNGGU KARTU EKSPOR", label: "TUNGGU KARTU EKSPOR", aliases: ["TUNGGU KARTU EKSPOR", "Tunggu Kartu Ekspor", "KARTU EKSPOR"] },
 ];
 
-async function loginToFirebase(email = "pdt@ikk.com", password = "pdt@ikk.com"): Promise<string> {
+async function loginToFirebase(email = "pdt@ikk.com", password = "pdt@ikk.com", forceNew = false): Promise<string> {
+  const credKey = `${email}:${password}`;
+  if (!forceNew) {
+    const cached = firebaseTokenCache.get(credKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.idToken;
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const postData = JSON.stringify({ email, password, returnSecureToken: true });
     const req = https.request(
@@ -47,8 +58,15 @@ async function loginToFirebase(email = "pdt@ikk.com", password = "pdt@ikk.com"):
         res.on("end", () => {
           try {
             const parsed = JSON.parse(body);
-            if (parsed.idToken) resolve(parsed.idToken);
-            else reject(new Error(parsed.error?.message || "Firebase Auth failed"));
+            if (parsed.idToken) {
+              firebaseTokenCache.set(credKey, {
+                idToken: parsed.idToken,
+                expiresAt: Date.now() + TOKEN_TTL_MS,
+              });
+              resolve(parsed.idToken);
+            } else {
+              reject(new Error(parsed.error?.message || "Firebase Auth failed"));
+            }
           } catch (e: any) {
             reject(e);
           }

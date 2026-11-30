@@ -10,6 +10,7 @@ import { dummyOrders } from "../lib/dummy-data";
 import { Order, OrderType, OrderStatus, SheetSource, UserAccount } from "../types";
 import { fetchLiveOrdersClient, fetchExecutedShipmentsClient } from "../lib/fetchOrdersClient";
 import { createVisibilityAwareInterval } from "../lib/polling";
+import { getCachedJson, setCachedJson } from "../lib/clientCache";
 import { formatJobOrderCode, mapCSStatus } from "../lib/statusMapper";
 import DetailListModal from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
@@ -117,7 +118,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
       } catch (e) {}
     };
     fetchExecuted();
-    const stopPolling = createVisibilityAwareInterval(fetchExecuted, 300000);
+    const stopPolling = createVisibilityAwareInterval(fetchExecuted, 900_000);
     return () => {
       isMounted = false;
       stopPolling();
@@ -229,40 +230,48 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
           );
         }
       } else {
-        const res = await fetch(`/api/sheets/orders${forceRefresh ? "?refresh=true" : ""}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ sheets: activeSources, refresh: forceRefresh })
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success && Array.isArray(json.orders)) {
-            sheetOrders = json.orders;
-            
-            if (Array.isArray(json.sheetResults)) {
-              setSheetSources((prevSources) => {
-                const updated = prevSources.map((source) => {
-                  const resMeta = json.sheetResults.find((r: any) => r.id === source.id || r.name === source.name);
-                  if (resMeta) {
-                    return {
-                      ...source,
-                      rowCount: resMeta.rowCount,
-                      status: (resMeta.status === "success" ? "success" : "error") as "success" | "error",
-                      errorMessage: resMeta.errorMessage,
-                      lastSyncedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                    };
-                  }
-                  return source;
-                });
-                try {
-                  localStorage.setItem("logistics_sheet_sources", JSON.stringify(updated));
-                } catch (e) {}
-                return updated;
-              });
+        const multiKey = `orders_multi:${JSON.stringify(activeSources.map((s) => ({ id: s.id, url: s.url })))}`;
+        const cachedMulti = !forceRefresh ? getCachedJson<any>(multiKey, 900_000) : null;
+        let json: any = cachedMulti;
+        if (!json) {
+          const res = await fetch(`/api/sheets/orders${forceRefresh ? "?refresh=true" : ""}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ sheets: activeSources, refresh: forceRefresh })
+          });
+          if (res.ok) {
+            json = await res.json();
+            if (json?.success && Array.isArray(json.orders)) {
+              setCachedJson(multiKey, json);
             }
+          }
+        }
+
+        if (json?.success && Array.isArray(json.orders)) {
+          sheetOrders = json.orders;
+
+          if (Array.isArray(json.sheetResults)) {
+            setSheetSources((prevSources) => {
+              const updated = prevSources.map((source) => {
+                const resMeta = json.sheetResults.find((r: any) => r.id === source.id || r.name === source.name);
+                if (resMeta) {
+                  return {
+                    ...source,
+                    rowCount: resMeta.rowCount,
+                    status: (resMeta.status === "success" ? "success" : "error") as "success" | "error",
+                    errorMessage: resMeta.errorMessage,
+                    lastSyncedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+                  };
+                }
+                return source;
+              });
+              try {
+                localStorage.setItem("logistics_sheet_sources", JSON.stringify(updated));
+              } catch (e) {}
+              return updated;
+            });
           }
         }
       }
@@ -312,7 +321,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
 
     const stopPolling = createVisibilityAwareInterval(() => {
       syncGoogleSheets(false, sheetSourcesRef.current, false);
-    }, 300000);
+    }, 900_000);
 
     return stopPolling;
   }, []);

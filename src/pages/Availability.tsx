@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Truck, Users, Clock, ShieldCheck, Search, MapPin, CheckCircle2, X, CalendarDays, Calendar, Filter, RefreshCw, Shield, Wrench, FileSpreadsheet, ExternalLink, Layers, LayoutGrid, ChevronDown } from "lucide-react";
 import StatCard from "../components/StatCard";
@@ -69,11 +69,12 @@ export default function AvailabilityPage() {
   const [showLookupModal, setShowLookupModal] = useState<boolean>(false);
   const [lookupSearch, setLookupSearch] = useState<string>("");
   const [lookupFilterCategory, setLookupFilterCategory] = useState<string>("all");
+  const loadedDateRef = useRef<string | null>(null);
 
-  const loadSheetData = async (isManual = false, targetDate?: string) => {
+  const loadSheetData = async (isManual = false, targetDate?: string, forceRefresh = false) => {
     setIsSheetSyncing(true);
     const dateToFetch = targetDate !== undefined ? targetDate : selectedDateFilter;
-    const res = await fetchAvailabilitySheetUnits(dateToFetch);
+    const res = await fetchAvailabilitySheetUnits(dateToFetch, forceRefresh);
     if (res) {
       if (res.availableDates && res.availableDates.length > 0) {
         setAvailableSheetDates(res.availableDates);
@@ -88,6 +89,7 @@ export default function AvailabilityPage() {
         setSheetUnits(res.allUnits);
       }
       setSheetDate(res.sheetDate);
+      loadedDateRef.current = res.sheetDate || dateToFetch;
       if (!selectedDateFilter && res.sheetDate) {
         setSelectedDateFilter(res.sheetDate);
       }
@@ -101,7 +103,7 @@ export default function AvailabilityPage() {
     setIsSheetSyncing(false);
   };
 
-  // Auto sync with Google Spreadsheet every 3s
+  // Auto sync with Google Spreadsheet every 15 minutes while visible
   useEffect(() => {
     let active = true;
     const initialLoad = async () => {
@@ -120,6 +122,7 @@ export default function AvailabilityPage() {
           setSheetUnits(res.allUnits);
         }
         setSheetDate(res.sheetDate);
+        loadedDateRef.current = res.sheetDate || selectedDateFilter;
         if (!selectedDateFilter && res.sheetDate) {
           setSelectedDateFilter(res.sheetDate);
         }
@@ -128,8 +131,10 @@ export default function AvailabilityPage() {
       }
     };
 
-    initialLoad();
-    const stopPolling = createVisibilityAwareInterval(initialLoad, 300000);
+    if (!selectedDateFilter || loadedDateRef.current !== selectedDateFilter) {
+      initialLoad();
+    }
+    const stopPolling = createVisibilityAwareInterval(initialLoad, 900_000);
     return () => {
       active = false;
       stopPolling();

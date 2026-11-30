@@ -1,5 +1,6 @@
 import { parseCSVRecords } from "./sheetsEngine";
 import { FleetUnit, UnitStatus } from "../types";
+import { getCachedJson, setCachedJson } from "./clientCache";
 
 export interface PaIkppMetrics {
   lastUpdated: string;
@@ -333,16 +334,22 @@ export function parseSheetDate(str?: string): Date | null {
   return isNaN(p.getTime()) ? null : p;
 }
 
-const PA_IKPP_CLIENT_CACHE_TTL = 180000;
+const PA_IKPP_CLIENT_CACHE_TTL = 900_000;
 const paIkppClientCache = new Map<string, { timestamp: number; json: any }>();
 const paIkppInFlight = new Map<string, Promise<any | null>>();
 
 async function fetchPaIkppApiCached(targetDateStr: string, forceRefresh = false): Promise<any | null> {
   const key = targetDateStr.trim();
+  const cacheKey = `pa_ikpp:${key || "latest"}`;
   if (!forceRefresh) {
     const cached = paIkppClientCache.get(key);
     if (cached && Date.now() - cached.timestamp < PA_IKPP_CLIENT_CACHE_TTL) {
       return cached.json;
+    }
+    const stored = getCachedJson<any>(cacheKey, PA_IKPP_CLIENT_CACHE_TTL);
+    if (stored) {
+      paIkppClientCache.set(key, { timestamp: Date.now(), json: stored });
+      return stored;
     }
     const existing = paIkppInFlight.get(key);
     if (existing) {
@@ -361,7 +368,14 @@ async function fetchPaIkppApiCached(targetDateStr: string, forceRefresh = false)
       if (apiRes.ok) {
         const apiJson = await apiRes.json();
         if (apiJson && apiJson.success) {
-          paIkppClientCache.set(key, { timestamp: Date.now(), json: apiJson });
+          const now = Date.now();
+          paIkppClientCache.set(key, { timestamp: now, json: apiJson });
+          setCachedJson(cacheKey, apiJson);
+          if (apiJson.sheetDate && typeof apiJson.sheetDate === "string" && apiJson.sheetDate.trim() && apiJson.sheetDate.trim() !== key) {
+            const resolvedKey = apiJson.sheetDate.trim();
+            paIkppClientCache.set(resolvedKey, { timestamp: now, json: apiJson });
+            setCachedJson(`pa_ikpp:${resolvedKey}`, apiJson);
+          }
           return apiJson;
         }
       }

@@ -27,6 +27,7 @@ import {
   ChevronRight as ChevronRightIcon
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import { fetchJsonCached, setCachedJson } from "../../lib/clientCache";
 
 import {
   ResponsiveContainer,
@@ -292,19 +293,16 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     setIsLoading(true);
     try {
       const url = `/api/sheets/mobo-summary${forceRefresh ? "?refresh=true" : ""}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.items)) {
-          setRawItems(data.items);
-          setLastSyncTime(
-            new Date().toLocaleTimeString("id-ID", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit"
-            })
-          );
-        }
+      const data = await fetchJsonCached<any>("mobo_summary:all", url, 900_000, forceRefresh);
+      if (data?.success && Array.isArray(data.items)) {
+        setRawItems(data.items);
+        setLastSyncTime(
+          new Date().toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          })
+        );
       }
     } catch (err) {
       console.error("Failed to fetch mobo summary data:", err);
@@ -317,24 +315,25 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
   const fetchDailyMoboData = async (forceRefresh = false) => {
     setIsLoading(true);
     try {
+      const dateKey = selectedDailyDate || "latest";
       const url = `/api/sheets/mobo-activity?date=${encodeURIComponent(selectedDailyDate)}${forceRefresh ? "&refresh=true" : ""}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          if (data.summaryKpi) setDailySummaryKpi(data.summaryKpi);
-          if (data.latestAvailableDate) setLatestAvailableDate(data.latestAvailableDate);
-          setActivityDistribution(Array.isArray(data.activityDistribution) ? data.activityDistribution : []);
-          setWeeklyMoboTrend(Array.isArray(data.weeklyMoboTrend) ? data.weeklyMoboTrend : []);
-          setDailyRecords(Array.isArray(data.dailyRecords) ? data.dailyRecords : []);
-          setLastSyncTime(
-            new Date().toLocaleTimeString("id-ID", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit"
-            })
-          );
+      const data = await fetchJsonCached<any>(`mobo_activity:${dateKey}`, url, 900_000, forceRefresh);
+      if (data?.success) {
+        if (!selectedDailyDate && data.latestAvailableDate) {
+          setCachedJson(`mobo_activity:${data.latestAvailableDate}`, data);
         }
+        if (data.summaryKpi) setDailySummaryKpi(data.summaryKpi);
+        if (data.latestAvailableDate) setLatestAvailableDate(data.latestAvailableDate);
+        setActivityDistribution(Array.isArray(data.activityDistribution) ? data.activityDistribution : []);
+        setWeeklyMoboTrend(Array.isArray(data.weeklyMoboTrend) ? data.weeklyMoboTrend : []);
+        setDailyRecords(Array.isArray(data.dailyRecords) ? data.dailyRecords : []);
+        setLastSyncTime(
+          new Date().toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          })
+        );
       }
     } catch (err) {
       console.error("Failed to fetch daily mobo activity:", err);

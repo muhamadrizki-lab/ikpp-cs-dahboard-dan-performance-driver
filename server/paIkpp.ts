@@ -174,45 +174,59 @@ export function evaluateCsSotoMasterLookup(
 
 type ShiftPerformance = PaIkppMetrics["shift1"];
 
-// Robust CSV parser handling multi-line quoted values
+// Slice-chunked CSV parser handling multi-line quoted values
 function parseCSVRecords(csvText: string): string[][] {
   const records: string[][] = [];
+  const len = csvText.length;
   let currentRecord: string[] = [];
-  let currentCell = "";
+  let parts: string[] = [];
+  let cellStart = 0;
   let inQuotes = false;
+  let hasNonEmpty = false;
 
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
+  const flushCell = (endIdx: number) => {
+    const raw =
+      parts.length > 0
+        ? parts.join("") + csvText.slice(cellStart, endIdx)
+        : csvText.slice(cellStart, endIdx);
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) hasNonEmpty = true;
+    currentRecord.push(trimmed);
+    parts = [];
+  };
 
-    if (char === '"') {
-      if (inQuotes && nextChar === '"') {
-        currentCell += '"';
-        i++; // skip escaped quote
+  for (let i = 0; i < len; i++) {
+    const code = csvText.charCodeAt(i);
+
+    if (code === 34) {
+      if (i > cellStart) parts.push(csvText.slice(cellStart, i));
+      if (inQuotes && csvText.charCodeAt(i + 1) === 34) {
+        parts.push('"');
+        i++;
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (char === ',' && !inQuotes) {
-      currentRecord.push(currentCell.trim());
-      currentCell = "";
-    } else if ((char === '\r' || char === '\n') && !inQuotes) {
-      if (char === '\r' && nextChar === '\n') {
-        i++; // skip \n
+      cellStart = i + 1;
+    } else if (code === 44 && !inQuotes) {
+      flushCell(i);
+      cellStart = i + 1;
+    } else if ((code === 13 || code === 10) && !inQuotes) {
+      flushCell(i);
+      if (code === 13 && csvText.charCodeAt(i + 1) === 10) {
+        i++;
       }
-      currentRecord.push(currentCell.trim());
-      if (currentRecord.some((c) => c.length > 0)) {
+      cellStart = i + 1;
+      if (hasNonEmpty) {
         records.push(currentRecord);
       }
       currentRecord = [];
-      currentCell = "";
-    } else {
-      currentCell += char;
+      hasNonEmpty = false;
     }
   }
 
-  if (currentCell.length > 0 || currentRecord.length > 0) {
-    currentRecord.push(currentCell.trim());
-    if (currentRecord.some((c) => c.length > 0)) {
+  if (cellStart < len || parts.length > 0 || currentRecord.length > 0) {
+    flushCell(len);
+    if (hasNonEmpty) {
       records.push(currentRecord);
     }
   }
@@ -220,20 +234,26 @@ function parseCSVRecords(csvText: string): string[][] {
   return records;
 }
 
+interface PaIkppComputedPayload {
+  success: boolean;
+  sheetDate: string;
+  availableDates: string[];
+  shift1: { allUnits: FleetUnit[]; csSotoUnits: FleetUnit[] };
+  shift2: { allUnits: FleetUnit[]; csSotoUnits: FleetUnit[] };
+  metrics: PaIkppMetrics;
+}
+
 interface CacheEntry {
   timestamp: number;
   records: string[][];
   dateMap: Map<string, string[][]>;
   availableDates: string[];
+  computedByDate: Map<string, PaIkppComputedPayload>;
 }
 
 let paIkppCache: CacheEntry | null = null;
 let paIkppInFlight: Promise<CacheEntry> | null = null;
-const CACHE_TTL_MS = 300000; // 5 minutes cache
-
-const normalizedTargetPlates = new Set(
-  TARGET_PA_IKPP_PLATES.map((p) => p.toLowerCase().replace(/\s+/g, ""))
-);
+const CACHE_TTL_MS = 900000; // 15 minutes cache
 
 async function fetchPaIkppSpreadsheet(): Promise<CacheEntry> {
   const exportUrl = `https://docs.google.com/spreadsheets/d/${PA_IKPP_SPREADSHEET_ID}/export?format=csv&gid=${PA_IKPP_GID}`;
@@ -255,10 +275,12 @@ async function fetchPaIkppSpreadsheet(): Promise<CacheEntry> {
   for (let i = 1; i < records.length; i++) {
     const d = (records[i][1] || "").trim();
     if (d && d !== "Tanggal" && d.length >= 3) {
-      if (!dateMap.has(d)) {
-        dateMap.set(d, []);
+      let arr = dateMap.get(d);
+      if (!arr) {
+        arr = [];
+        dateMap.set(d, arr);
       }
-      dateMap.get(d)!.push(records[i]);
+      arr.push(records[i]);
     }
   }
 
@@ -269,7 +291,8 @@ async function fetchPaIkppSpreadsheet(): Promise<CacheEntry> {
     timestamp: Date.now(),
     records,
     dateMap,
-    availableDates
+    availableDates,
+    computedByDate: new Map()
   };
   paIkppCache = entry;
   return entry;
@@ -302,7 +325,7 @@ export async function getPaIkppServerData(
     }
   }
 
-  const { dateMap, availableDates } = paIkppCache;
+  const { dateMap, availableDates, computedByDate } = paIkppCache;
 
   // Resolve target date
   let selectedDate = availableDates[0] || "11-Sep-2026";
@@ -335,6 +358,13 @@ export async function getPaIkppServerData(
   if (matchedRows.length === 0) {
     selectedDate = availableDates[0] || "11-Sep-2026";
     matchedRows = dateMap.get(selectedDate) || [];
+  }
+
+  if (!forceRefresh) {
+    const memoized = computedByDate.get(selectedDate);
+    if (memoized) {
+      return memoized;
+    }
   }
 
   // Map rows to FleetUnit
@@ -399,37 +429,48 @@ export async function getPaIkppServerData(
 
   // CS SOTO: Shift 1 filters Column G (Customer Shift 1) = INDAH KIAT
   // CS SOTO: Shift 2 filters Column P (Customer Shift 2) = INDAH KIAT
-  const isCsSotoShift1Row = (r: string[]) => {
-    const custShift1 = (r[6] || "").toUpperCase().trim();
-    return custShift1.includes("INDAH KIAT");
-  };
+  const s1All: FleetUnit[] = [];
+  const s1CsSoto: FleetUnit[] = [];
+  const s2All: FleetUnit[] = [];
+  const s2CsSoto: FleetUnit[] = [];
 
-  const isCsSotoShift2Row = (r: string[]) => {
-    const custShift2 = (r[15] || "").toUpperCase().trim();
-    return custShift2.includes("INDAH KIAT");
-  };
-
-  const s1All = matchedRows
-    .map((r) => mapRowToFleetUnit(r, 1))
-    .filter((u): u is FleetUnit => u !== null);
-  const s1CsSoto = matchedRows
-    .filter(isCsSotoShift1Row)
-    .map((r) => mapRowToFleetUnit(r, 1))
-    .filter((u): u is FleetUnit => u !== null);
-
-  const s2All = matchedRows
-    .map((r) => mapRowToFleetUnit(r, 2))
-    .filter((u): u is FleetUnit => u !== null);
-  const s2CsSoto = matchedRows
-    .filter(isCsSotoShift2Row)
-    .map((r) => mapRowToFleetUnit(r, 2))
-    .filter((u): u is FleetUnit => u !== null);
+  for (let i = 0; i < matchedRows.length; i++) {
+    const r = matchedRows[i];
+    const u1 = mapRowToFleetUnit(r, 1);
+    if (u1) {
+      s1All.push(u1);
+      if ((r[6] || "").toUpperCase().includes("INDAH KIAT")) {
+        s1CsSoto.push(u1);
+      }
+    }
+    const u2 = mapRowToFleetUnit(r, 2);
+    if (u2) {
+      s2All.push(u2);
+      if ((r[15] || "").toUpperCase().includes("INDAH KIAT")) {
+        s2CsSoto.push(u2);
+      }
+    }
+  }
 
   // Calculate shift metrics for CS SOTO units
   const calculateShiftStats = (units: FleetUnit[]): ShiftPerformance => {
-    // Only units with an evaluated status count towards total
-    const evaluatedUnits = units.filter((u) => u.status === "utilized" || u.status === "standby" || u.status === "downtime");
-    const total = evaluatedUnits.length;
+    let total = 0;
+    let util = 0;
+    let standby = 0;
+    let dt = 0;
+    for (let i = 0; i < units.length; i++) {
+      const st = units[i].status;
+      if (st === "utilized") {
+        total++;
+        util++;
+      } else if (st === "standby") {
+        total++;
+        standby++;
+      } else if (st === "downtime") {
+        total++;
+        dt++;
+      }
+    }
     if (total === 0) {
       return {
         totalUnits: 0,
@@ -440,11 +481,7 @@ export async function getPaIkppServerData(
       };
     }
 
-    const util = evaluatedUnits.filter((u) => u.status === "utilized").length;
-    const standby = evaluatedUnits.filter((u) => u.status === "standby").length;
-    const dt = evaluatedUnits.filter((u) => u.status === "downtime").length;
     const avail = util + standby;
-
     const calcPct = (val: number) =>
       Math.min(100, Math.max(0, parseFloat(((val / total) * 100).toFixed(2))));
 
@@ -465,7 +502,7 @@ export async function getPaIkppServerData(
     minute: "2-digit"
   });
 
-  return {
+  const payload: PaIkppComputedPayload = {
     success: true,
     sheetDate: selectedDate,
     availableDates,
@@ -487,4 +524,6 @@ export async function getPaIkppServerData(
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${PA_IKPP_SPREADSHEET_ID}/edit?gid=${PA_IKPP_GID}#gid=${PA_IKPP_GID}`
     }
   };
+  computedByDate.set(selectedDate, payload);
+  return payload;
 }

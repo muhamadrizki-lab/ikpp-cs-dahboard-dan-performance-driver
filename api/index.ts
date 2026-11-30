@@ -36,11 +36,11 @@ import {
 
 let cachedOrdersResult: { timestamp: number; payload: any } | null = null;
 let inFlightOrdersPromise: Promise<any> | null = null;
-const ORDERS_CACHE_TTL = 300000;
+const ORDERS_CACHE_TTL = 900000;
 
 let cachedExecutedResult: { timestamp: number; payload: any } | null = null;
 let inFlightExecutedPromise: Promise<any> | null = null;
-const EXECUTED_CACHE_TTL = 300000;
+const EXECUTED_CACHE_TTL = 900000;
 
 let cachedSinarmasLookup: { timestamp: number; map: Map<string, { unit: string; driver: string; location: string; eta: string }> } | null = null;
 let inFlightSinarmasLookup: Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> | null = null;
@@ -70,7 +70,7 @@ function resolveApiPath(req: VercelRequest): string {
 
 async function handleOrdersRoute(req: VercelRequest, res: VercelResponse, params: Record<string, any>) {
   const isRefresh = params.refresh === "true" || params.refresh === true;
-  const edgeTtl = req.method === "GET" && !isRefresh ? 300 : 0;
+  const edgeTtl = req.method === "GET" && !isRefresh ? 900 : 0;
 
   try {
     if (req.method === "POST") {
@@ -365,7 +365,7 @@ async function getSinarmasLookupCached(forceRefresh = false) {
 
 async function handleExecutedRoute(req: VercelRequest, res: VercelResponse, params: Record<string, any>) {
   const isRefresh = params.refresh === "true" || params.refresh === true;
-  const edgeTtl = req.method === "GET" && !isRefresh ? 300 : 0;
+  const edgeTtl = req.method === "GET" && !isRefresh ? 900 : 0;
 
   try {
     if (!isRefresh && cachedExecutedResult && Date.now() - cachedExecutedResult.timestamp < EXECUTED_CACHE_TTL) {
@@ -495,7 +495,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       params.refresh === true ||
       params.forceRefresh === "true" ||
       params.forceRefresh === true;
-    const edgeTtl = isGet && !isRefresh ? 300 : 0;
+    const edgeTtl = isGet && !isRefresh ? 900 : 0;
 
     if (routePath === "/api/drivers") {
       const result = await getDriversData(params);
@@ -533,7 +533,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (routePath === "/api/sheets/database") {
-      if (!isRefresh && cachedDatabaseResult && Date.now() - cachedDatabaseResult.timestamp < 300_000) {
+      if (!isRefresh && cachedDatabaseResult && Date.now() - cachedDatabaseResult.timestamp < 900_000) {
         return sendJsonResponse(res, 200, cachedDatabaseResult.payload, edgeTtl);
       }
       if (!isRefresh && inFlightDatabasePromise) {

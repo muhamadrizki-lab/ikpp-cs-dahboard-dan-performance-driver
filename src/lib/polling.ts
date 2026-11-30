@@ -6,7 +6,7 @@
 export function createVisibilityAwareInterval(
   callback: () => void,
   intervalMs: number,
-  idleTimeoutMs = 20 * 60 * 1000
+  idleTimeoutMs = 10 * 60 * 1000
 ): () => void {
   let lastRunAt = Date.now();
   let lastActivityAt = Date.now();
