@@ -1,5 +1,5 @@
 import { Order } from "../types";
-import { getCachedJson, getSyncCycleState, setCachedJson } from "./clientCache";
+import { SYNC_CYCLE_MS, getCachedJson, getSyncCycleState, setCachedJson } from "./clientCache";
 import {
   SPREADSHEET_ID,
   GID_POOLING,
@@ -13,17 +13,17 @@ import {
   cleanDriver
 } from "./sheetsEngine";
 
-const ORDERS_CLIENT_CACHE_TTL_MS = 900_000;
+const ORDERS_CLIENT_CACHE_TTL_MS = SYNC_CYCLE_MS;
 let sinarmasLookupCache: { timestamp: number; data: Map<string, { unit: string; driver: string; location: string; eta: string }> } | null = null;
 let sinarmasLookupInFlight: Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> | null = null;
 
 async function fetchSinarmasLookupMap(forceRefresh = false): Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> {
-  const { cycleStartMs } = getSyncCycleState();
+  const { cacheValidSinceMs } = getSyncCycleState();
   if (
     !forceRefresh &&
     sinarmasLookupCache &&
     Date.now() - sinarmasLookupCache.timestamp < ORDERS_CLIENT_CACHE_TTL_MS &&
-    sinarmasLookupCache.timestamp >= cycleStartMs
+    sinarmasLookupCache.timestamp >= cacheValidSinceMs
   ) {
     return sinarmasLookupCache.data;
   }
@@ -91,7 +91,7 @@ async function fetchSinarmasLookupMap(forceRefresh = false): Promise<Map<string,
   return sinarmasLookupInFlight;
 }
 
-const CLIENT_CACHE_TTL_MS = 900_000;
+const CLIENT_CACHE_TTL_MS = SYNC_CYCLE_MS;
 const ORDERS_CACHE_KEY = "orders:pooling";
 const EXECUTED_CACHE_KEY = "orders:executed";
 let liveOrdersCache: { timestamp: number; data: Order[] } | null = null;
@@ -101,7 +101,12 @@ let executedShipmentsInFlight: Promise<Order[]> | null = null;
 
 export async function fetchLiveOrdersClient(forceRefresh = false): Promise<Order[]> {
   if (!forceRefresh) {
-    if (liveOrdersCache && Date.now() - liveOrdersCache.timestamp < CLIENT_CACHE_TTL_MS) {
+    const { cacheValidSinceMs } = getSyncCycleState();
+    if (
+      liveOrdersCache &&
+      Date.now() - liveOrdersCache.timestamp < CLIENT_CACHE_TTL_MS &&
+      liveOrdersCache.timestamp >= cacheValidSinceMs
+    ) {
       return liveOrdersCache.data;
     }
     const stored = getCachedJson<Order[]>(ORDERS_CACHE_KEY, CLIENT_CACHE_TTL_MS);
@@ -169,7 +174,12 @@ export async function fetchLiveOrdersClient(forceRefresh = false): Promise<Order
 
 export async function fetchExecutedShipmentsClient(forceRefresh = false): Promise<Order[]> {
   if (!forceRefresh) {
-    if (executedShipmentsCache && Date.now() - executedShipmentsCache.timestamp < CLIENT_CACHE_TTL_MS) {
+    const { cacheValidSinceMs } = getSyncCycleState();
+    if (
+      executedShipmentsCache &&
+      Date.now() - executedShipmentsCache.timestamp < CLIENT_CACHE_TTL_MS &&
+      executedShipmentsCache.timestamp >= cacheValidSinceMs
+    ) {
       return executedShipmentsCache.data;
     }
     const stored = getCachedJson<Order[]>(EXECUTED_CACHE_KEY, CLIENT_CACHE_TTL_MS);

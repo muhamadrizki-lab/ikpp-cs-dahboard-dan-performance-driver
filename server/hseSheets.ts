@@ -13,12 +13,43 @@ export function setNoCacheHeaders(res: any) {
   }
 }
 
+export const SERVER_CACHE_MAX_TTL_MS = 10 * 60 * 1000;
+
+export function getWallClockSlotStartMsUtc(now = Date.now()): number {
+  const d = new Date(now);
+  const slotMinute = Math.floor((d.getUTCMinutes() - 5) / 10) * 10 + 5;
+  return Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    slotMinute,
+    0,
+    0
+  );
+}
+
+export function isServerCacheFresh(
+  timestampMs: number,
+  now = Date.now(),
+  ttlMs = SERVER_CACHE_MAX_TTL_MS
+): boolean {
+  const slotStartMs = getWallClockSlotStartMsUtc(now);
+  return timestampMs >= slotStartMs && now - timestampMs < ttlMs;
+}
+
+export function getWallClockEdgeTtlSeconds(bufferSeconds = 5, now = Date.now()): number {
+  const nextSlotMs = getWallClockSlotStartMsUtc(now) + SERVER_CACHE_MAX_TTL_MS;
+  const remainingSec = Math.floor((nextSlotMs - now) / 1000) - bufferSeconds;
+  return Math.max(1, Math.min(595, remainingSec));
+}
+
 export function setEdgeCacheHeaders(res: any, edgeCacheSeconds: number) {
   if (typeof res?.setHeader === "function") {
-    const swr = Math.max(edgeCacheSeconds * 4, 3600);
+    const swr = Math.min(30, Math.max(5, Math.floor(edgeCacheSeconds / 2)));
     res.setHeader(
       "Cache-Control",
-      `public, max-age=180, s-maxage=${edgeCacheSeconds}, stale-while-revalidate=${swr}`
+      `public, max-age=0, must-revalidate, s-maxage=${edgeCacheSeconds}, stale-while-revalidate=${swr}`
     );
   }
 }
@@ -132,7 +163,7 @@ async function fetchSheetCsvCached(
   const now = Date.now();
   if (!forceRefresh) {
     const mem = sheetCsvMemoryCache.get(cacheKey);
-    if (mem && now - mem.timestamp < ttlMs) {
+    if (mem && isServerCacheFresh(mem.timestamp, now, ttlMs)) {
       return { csvText: mem.csvText, accessStatus: "live" };
     }
 
@@ -140,7 +171,7 @@ async function fetchSheetCsvCached(
       try {
         if (fs.existsSync(p)) {
           const stats = fs.statSync(p);
-          if (now - stats.mtimeMs < ttlMs && stats.size > 100) {
+          if (isServerCacheFresh(stats.mtimeMs, now, ttlMs) && stats.size > 100) {
             const diskText = fs.readFileSync(p, "utf-8");
             if (diskText) {
               if (sheetCsvMemoryCache.size >= SHEET_CSV_MEMORY_CACHE_MAX) {
@@ -380,7 +411,7 @@ export async function getEvaluatedScoresMap(): Promise<Map<string, EvaluatedDriv
 
 
 
-const DRIVERS_RESPONSE_TTL_MS = 900_000;
+const DRIVERS_RESPONSE_TTL_MS = SERVER_CACHE_MAX_TTL_MS;
 const driversResponseCache = new Map<string, { timestamp: number; result: HttpResult }>();
 const driversResponseInFlight = new Map<string, Promise<HttpResult>>();
 
@@ -394,7 +425,7 @@ export async function getDriversData(params: Record<string, any> = {}): Promise<
 
   if (!forceRefresh) {
     const cached = driversResponseCache.get(respCacheKey);
-    if (cached && Date.now() - cached.timestamp < DRIVERS_RESPONSE_TTL_MS) {
+    if (cached && isServerCacheFresh(cached.timestamp, Date.now(), DRIVERS_RESPONSE_TTL_MS)) {
       return cached.result;
     }
     const pending = driversResponseInFlight.get(respCacheKey);
@@ -408,7 +439,7 @@ export async function getDriversData(params: Record<string, any> = {}): Promise<
       `live:${spreadsheetId}:${gid}`,
       csvUrl,
       [`/tmp/sheet_live_${spreadsheetId}_${gid}.csv`, "/tmp/sheet_helper_live.csv"],
-      900_000,
+      SERVER_CACHE_MAX_TTL_MS,
       forceRefresh
     );
 
@@ -606,7 +637,7 @@ export async function getDriversData(params: Record<string, any> = {}): Promise<
   return promise;
 }
 
-const DRIVER_PERF_TTL_MS = 900_000;
+const DRIVER_PERF_TTL_MS = SERVER_CACHE_MAX_TTL_MS;
 const driverPerfCache = new Map<string, { timestamp: number; result: HttpResult }>();
 const driverPerfInFlight = new Map<string, Promise<HttpResult>>();
 
@@ -628,7 +659,7 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
 
   if (!forceRefresh) {
     const cached = driverPerfCache.get(respCacheKey);
-    if (cached && Date.now() - cached.timestamp < DRIVER_PERF_TTL_MS) {
+    if (cached && isServerCacheFresh(cached.timestamp, Date.now(), DRIVER_PERF_TTL_MS)) {
       return cached.result;
     }
     const pending = driverPerfInFlight.get(respCacheKey);
@@ -667,7 +698,7 @@ export async function getDriverPerformanceData(params: Record<string, any> = {})
       `live:${spreadsheetId}:${gid}`,
       csvUrl,
       [`/tmp/sheet_live_${spreadsheetId}_${gid}.csv`, "/tmp/sheet_helper_live.csv"],
-      900_000,
+      SERVER_CACHE_MAX_TTL_MS,
       forceRefresh
     );
 
@@ -1470,7 +1501,7 @@ let sheetHelperResponseCache: { timestamp: number; result: HttpResult } | null =
 let sheetHelperInFlight: Promise<HttpResult> | null = null;
 
 export async function getSheetHelperData(): Promise<HttpResult> {
-  if (sheetHelperResponseCache && Date.now() - sheetHelperResponseCache.timestamp < 900_000) {
+  if (sheetHelperResponseCache && isServerCacheFresh(sheetHelperResponseCache.timestamp)) {
     return sheetHelperResponseCache.result;
   }
   if (sheetHelperInFlight) return sheetHelperInFlight;
@@ -1483,7 +1514,7 @@ export async function getSheetHelperData(): Promise<HttpResult> {
       "sheet_helper:1899483729",
       helperUrl,
       ["/tmp/sheet_helper.csv"],
-      900_000,
+      SERVER_CACHE_MAX_TTL_MS,
       false
     );
 
@@ -1572,7 +1603,7 @@ export async function getSheetHelperData(): Promise<HttpResult> {
   return sheetHelperInFlight;
 }
 
-const MOBO_ACTIVITY_MEMORY_TTL_MS = 900_000;
+const MOBO_ACTIVITY_MEMORY_TTL_MS = SERVER_CACHE_MAX_TTL_MS;
 const MOBO_LATEST_DATE_TTL_MS = 30 * 60_000;
 const moboActivityCache = new Map<string, { timestamp: number; result: HttpResult }>();
 const moboActivityInFlight = new Map<string, Promise<HttpResult>>();
@@ -1756,7 +1787,7 @@ export async function getMoboActivityData(params: Record<string, any> = {}): Pro
     const cacheKey = `${sheetKey}:${targetDate}`;
     if (!forceRefresh) {
       const memCached = moboActivityCache.get(cacheKey);
-      if (memCached && Date.now() - memCached.timestamp < MOBO_ACTIVITY_MEMORY_TTL_MS) {
+      if (memCached && isServerCacheFresh(memCached.timestamp, Date.now(), MOBO_ACTIVITY_MEMORY_TTL_MS)) {
         return memCached.result;
       }
       const existingFlight = moboActivityInFlight.get(cacheKey);
@@ -2176,7 +2207,7 @@ export async function getMasterPerformanceDriverData(params: Record<string, any>
 
   if (!forceRefresh) {
     const cached = masterPerfCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < 900_000) {
+    if (cached && isServerCacheFresh(cached.timestamp)) {
       return cached.result;
     }
     const pending = masterPerfInFlight.get(cacheKey);
@@ -2190,14 +2221,14 @@ export async function getMasterPerformanceDriverData(params: Record<string, any>
         `master_perf_param:${spreadsheetId}`,
         `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=409443244`,
         ["/tmp/user_sheet_parameter.csv"],
-        900_000,
+        SERVER_CACHE_MAX_TTL_MS,
         forceRefresh
       ),
       fetchSheetCsvCached(
         `master_perf_group:${spreadsheetId}`,
         `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=1216460076`,
         ["/tmp/user_sheet_group_driver.csv"],
-        900_000,
+        SERVER_CACHE_MAX_TTL_MS,
         forceRefresh
       )
     ]);
@@ -2369,7 +2400,7 @@ let masterMoboInFlight: Promise<HttpResult> | null = null;
 
 export async function getMasterMoboActivityData(params: Record<string, any> = {}): Promise<HttpResult> {
   const forceRefresh = params.refresh === "true" || params.refresh === true;
-  if (!forceRefresh && masterMoboCache && Date.now() - masterMoboCache.timestamp < 900_000) {
+  if (!forceRefresh && masterMoboCache && isServerCacheFresh(masterMoboCache.timestamp)) {
     return masterMoboCache.result;
   }
   if (!forceRefresh && masterMoboInFlight) {
@@ -2384,7 +2415,7 @@ export async function getMasterMoboActivityData(params: Record<string, any> = {}
       `master_mobo:${spreadsheetId}:48124589`,
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=48124589`,
       ["/tmp/user_sheet_summ_activity.csv"],
-      900_000,
+      SERVER_CACHE_MAX_TTL_MS,
       forceRefresh
     );
 
@@ -2510,11 +2541,11 @@ export async function getMasterMoboActivityData(params: Record<string, any> = {}
 
 let moboSummaryCache: { timestamp: number; payload: any } | null = null;
 let moboSummaryInFlight: Promise<HttpResult> | null = null;
-const MOBO_SUMMARY_MEMORY_TTL_MS = 900_000;
+const MOBO_SUMMARY_MEMORY_TTL_MS = SERVER_CACHE_MAX_TTL_MS;
 
 export async function getMoboSummaryData(params: Record<string, any> = {}): Promise<HttpResult> {
   const forceRefresh = params.refresh === "true" || params.refresh === true;
-  if (!forceRefresh && moboSummaryCache && Date.now() - moboSummaryCache.timestamp < MOBO_SUMMARY_MEMORY_TTL_MS) {
+  if (!forceRefresh && moboSummaryCache && isServerCacheFresh(moboSummaryCache.timestamp, Date.now(), MOBO_SUMMARY_MEMORY_TTL_MS)) {
     return { statusCode: 200, payload: moboSummaryCache.payload };
   }
   if (!forceRefresh && moboSummaryInFlight) {

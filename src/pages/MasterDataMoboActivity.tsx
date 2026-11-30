@@ -14,7 +14,7 @@ import {
   Activity,
   Award
 } from "lucide-react";
-import { fetchJsonCached } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, fetchJsonCached } from "../lib/clientCache";
 
 interface MoboSummaryRecord {
   id: string;
@@ -55,7 +55,7 @@ export default function MasterDataMoboActivity() {
     setLoading(true);
     try {
       const url = `/api/sheets/master-data/mobo-activity${forceRefresh ? "?refresh=true" : ""}`;
-      const json = await fetchJsonCached<any>("master_mobo_activity", url, 900_000, forceRefresh);
+      const json = await fetchJsonCached<any>("master_mobo_activity", url, SYNC_CYCLE_MS, forceRefresh);
       if (json?.success) {
         setMetadata(json.metadata);
         setRecords(json.records || []);

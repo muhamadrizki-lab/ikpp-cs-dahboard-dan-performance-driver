@@ -1,4 +1,5 @@
 import https from "https";
+import { SERVER_CACHE_MAX_TTL_MS, isServerCacheFresh } from "./hseSheets.js";
 
 const FIREBASE_API_KEY = "AIzaSyC19AOb9d5OHHbb0EiwDdQJQbcMqU_Jagg";
 const FIREBASE_PROJECT_ID = "export-ikk";
@@ -10,7 +11,7 @@ interface CacheEntry {
 
 let cachedMirrorData: CacheEntry | null = null;
 let tikproInFlight: Promise<any> | null = null;
-const CACHE_TTL_MS = 900000; // 15 minutes cache
+const CACHE_TTL_MS = SERVER_CACHE_MAX_TTL_MS; // Aligned to :05/:15/:25/:35/:45/:55 wall-clock slot
 
 const TOKEN_TTL_MS = 3_000_000; // 50 minutes (Firebase tokens valid 60m)
 const firebaseTokenCache = new Map<string, { idToken: string; expiresAt: number }>();
@@ -131,7 +132,7 @@ export async function getTikProMirrorData(
   forceRefresh = false
 ) {
   const now = Date.now();
-  if (!forceRefresh && cachedMirrorData && now - cachedMirrorData.timestamp < CACHE_TTL_MS) {
+  if (!forceRefresh && cachedMirrorData && isServerCacheFresh(cachedMirrorData.timestamp, now, CACHE_TTL_MS)) {
     return cachedMirrorData.data;
   }
 

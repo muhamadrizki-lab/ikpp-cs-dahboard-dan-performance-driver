@@ -1,6 +1,6 @@
 import { parseCSVRecords } from "./sheetsEngine";
 import { FleetUnit, UnitStatus } from "../types";
-import { getCachedJson, setCachedJson } from "./clientCache";
+import { SYNC_CYCLE_MS, getCachedJson, getSyncCycleState, setCachedJson } from "./clientCache";
 
 export interface PaIkppMetrics {
   lastUpdated: string;
@@ -334,7 +334,7 @@ export function parseSheetDate(str?: string): Date | null {
   return isNaN(p.getTime()) ? null : p;
 }
 
-const PA_IKPP_CLIENT_CACHE_TTL = 900_000;
+const PA_IKPP_CLIENT_CACHE_TTL = SYNC_CYCLE_MS;
 const paIkppClientCache = new Map<string, { timestamp: number; json: any }>();
 const paIkppInFlight = new Map<string, Promise<any | null>>();
 
@@ -342,8 +342,13 @@ async function fetchPaIkppApiCached(targetDateStr: string, forceRefresh = false)
   const key = targetDateStr.trim();
   const cacheKey = `pa_ikpp:${key || "latest"}`;
   if (!forceRefresh) {
+    const { cacheValidSinceMs } = getSyncCycleState();
     const cached = paIkppClientCache.get(key);
-    if (cached && Date.now() - cached.timestamp < PA_IKPP_CLIENT_CACHE_TTL) {
+    if (
+      cached &&
+      Date.now() - cached.timestamp < PA_IKPP_CLIENT_CACHE_TTL &&
+      cached.timestamp >= cacheValidSinceMs
+    ) {
       return cached.json;
     }
     const stored = getCachedJson<any>(cacheKey, PA_IKPP_CLIENT_CACHE_TTL);

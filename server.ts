@@ -12,6 +12,8 @@ import {
   getMoboActivityData,
   getMoboSummaryData,
   getSheetHelperData,
+  getWallClockEdgeTtlSeconds,
+  isServerCacheFresh,
   sendJsonResponse
 } from "./server/hseSheets.ts";
 import {
@@ -1156,7 +1158,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   app.get("/api/sheets/orders", async (req, res) => {
     try {
       const isRefresh = req.query.refresh === "true";
-      const edgeTtl = isRefresh ? 0 : 900;
+      const edgeTtl = isRefresh ? 0 : getWallClockEdgeTtlSeconds();
 
       const customUrl = (req.query.url as string) || "";
       const customName = (req.query.name as string) || "POOLING SINARMAS";
@@ -1197,7 +1199,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
         success: true,
         orders: sheetResult.orders,
         fetchedAt: new Date().toISOString()
-      }, 900);
+      }, getWallClockEdgeTtlSeconds());
     } catch (error: any) {
       console.error("Error fetching Database Sheet:", error);
       return sendJsonResponse(res, 500, {
@@ -1212,7 +1214,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   app.get("/api/sheets/executed", async (req, res) => {
     try {
       const isRefresh = req.query.refresh === "true";
-      const edgeTtl = isRefresh ? 0 : 900;
+      const edgeTtl = isRefresh ? 0 : getWallClockEdgeTtlSeconds();
 
       const executedSheet = await fetchSheetData({
         name: "EXECUTED SINARMAS",
@@ -1372,7 +1374,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
       );
       if (!isRefresh) {
         const cached = devPostOrdersCache.get(cacheKey);
-        if (cached && Date.now() - cached.timestamp < 900000) {
+        if (cached && isServerCacheFresh(cached.timestamp)) {
           return sendJsonResponse(res, 200, cached.payload);
         }
       }
@@ -1451,7 +1453,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
       const password = (req.body?.password || req.query?.password || "pdt@ikk.com").toString();
       const vendorFilter = (req.body?.vendorFilter || req.query?.vendorFilter || "Pancaran Darat").toString();
       const forceRefresh = req.body?.forceRefresh === true || req.query?.forceRefresh === "true";
-      const edgeTtl = req.method === "GET" && !forceRefresh ? 900 : 0;
+      const edgeTtl = req.method === "GET" && !forceRefresh ? getWallClockEdgeTtlSeconds() : 0;
 
       const data = await getTikProMirrorData(email, password, vendorFilter, forceRefresh);
       return sendJsonResponse(res, 200, {
@@ -1473,7 +1475,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
     try {
       const targetDate = (req.query?.date || req.body?.date || "").toString().trim();
       const forceRefresh = req.query?.refresh === "true" || req.body?.refresh === true;
-      const edgeTtl = req.method === "GET" && !forceRefresh ? 900 : 0;
+      const edgeTtl = req.method === "GET" && !forceRefresh ? getWallClockEdgeTtlSeconds() : 0;
 
       const data = await getPaIkppServerData(targetDate, forceRefresh);
       return sendJsonResponse(res, 200, data, edgeTtl);
@@ -1490,7 +1492,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // Dedicated endpoint for Sheet_Helper live drivers
   app.get("/api/drivers", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = params.refresh === "true" || params.refresh === true ? 0 : 900;
+    const edgeTtl = params.refresh === "true" || params.refresh === true ? 0 : getWallClockEdgeTtlSeconds();
     const result = await getDriversData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1498,7 +1500,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // API endpoint for Monitoring Driver Performance linked directly to user's Google Spreadsheet
   app.all("/api/sheets/driver-performance", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? getWallClockEdgeTtlSeconds() : 0;
     const result = await getDriverPerformanceData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1506,13 +1508,13 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // Dedicated API endpoint for Sheet_Helper tab (gid: 1899483729)
   app.get("/api/sheets/sheet-helper", async (_req, res) => {
     const result = await getSheetHelperData();
-    return sendJsonResponse(res, result.statusCode, result.payload, 900);
+    return sendJsonResponse(res, result.statusCode, result.payload, getWallClockEdgeTtlSeconds());
   });
 
   // API endpoint for Monitoring Mobo Activity linked directly to user's Google Spreadsheet (gid: 0)
   app.all("/api/sheets/mobo-activity", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? getWallClockEdgeTtlSeconds() : 0;
     const result = await getMoboActivityData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1520,7 +1522,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // 1. Data Performance Driver Mirroring endpoint
   app.all("/api/sheets/master-data/performance-driver", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? getWallClockEdgeTtlSeconds() : 0;
     const result = await getMasterPerformanceDriverData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1528,7 +1530,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // 2. Monitoring Mobo Activity Mirroring endpoint (from Summ Activity tab gid=48124589)
   app.all("/api/sheets/master-data/mobo-activity", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? getWallClockEdgeTtlSeconds() : 0;
     const result = await getMasterMoboActivityData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
@@ -1536,7 +1538,7 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
   // 3. Dedicated API endpoint for Mobo Activity Summary & Dashboard (GID 262473085)
   app.all("/api/sheets/mobo-summary", async (req, res) => {
     const params = await extractRequestParams(req);
-    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? 900 : 0;
+    const edgeTtl = req.method === "GET" && !(params.refresh === "true" || params.refresh === true) ? getWallClockEdgeTtlSeconds() : 0;
     const result = await getMoboSummaryData(params);
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });

@@ -52,6 +52,7 @@ import MasterDataMoboActivity from "./MasterDataMoboActivity";
 import DatabasePage from "./Database";
 import { PANCARAN_LOGO_DATA_URL } from "../assets/logo";
 import {
+  SYNC_CYCLE_MS,
   SYNC_CYCLE_TRIGGER_EVENT,
   fetchJsonCached,
 } from "../lib/clientCache";
@@ -1060,7 +1061,7 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
         query.set("refresh", "true");
       }
       const apiUrl = `/api/sheets/driver-performance?${query.toString()}`;
-      const data = await fetchJsonCached<any>(`driver_perf:${spreadsheetUrl}`, apiUrl, 900_000, forceRefresh);
+      const data = await fetchJsonCached<any>(`driver_perf:${spreadsheetUrl}`, apiUrl, SYNC_CYCLE_MS, forceRefresh);
       if (data && data.success) {
         if (data.source === "live_google_sheets") {
           setSheetConnectionStatus("connected");
@@ -1084,7 +1085,7 @@ export default function HseDashboardPage({ onBackToMenu, onLogout }: HseDashboar
         if (helpers.length === 0 && (!Array.isArray(data.allDrivers) || data.allDrivers.length === 0)) {
           try {
             const dUrl = `/api/drivers?url=${encodeURIComponent(spreadsheetUrl)}${forceRefresh ? "&refresh=true" : ""}`;
-            const dJson = await fetchJsonCached<any>(`drivers_helper:${spreadsheetUrl}`, dUrl, 900_000, forceRefresh);
+            const dJson = await fetchJsonCached<any>(`drivers_helper:${spreadsheetUrl}`, dUrl, SYNC_CYCLE_MS, forceRefresh);
             if (dJson?.success && Array.isArray(dJson.data) && dJson.data.length > 0) {
               helpers = dJson.data;
               if (dJson.accessStatus === "requires_share_permission") {

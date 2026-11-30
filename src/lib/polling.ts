@@ -19,8 +19,8 @@ function isSharedVisibleAndActive(idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS): bool
 
 function checkAndAdvanceGlobalCycle(): void {
   if (!isSharedVisibleAndActive()) return;
-  const { remainingMs } = getSyncCycleState();
-  if (remainingMs === 0) {
+  const { isSlotDue } = getSyncCycleState();
+  if (isSlotDue) {
     advanceSyncCycle(true);
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -45,7 +45,7 @@ export function retainGlobalSyncScheduler(): () => void {
     window.addEventListener("focus", handleSharedActivity, { passive: true });
   }
   if (!sharedSchedulerTimer) {
-    sharedSchedulerTimer = setInterval(checkAndAdvanceGlobalCycle, 15_000);
+    sharedSchedulerTimer = setInterval(checkAndAdvanceGlobalCycle, 5_000);
   }
   return () => {
     sharedSchedulerRefs = Math.max(0, sharedSchedulerRefs - 1);
@@ -68,15 +68,15 @@ export function retainGlobalSyncScheduler(): () => void {
 /**
  * Visibility- & idle-aware polling helper that avoids firing background API
  * requests while the browser tab is hidden/minimized or inactive for long
- * periods. For standard 15-minute dashboard sync intervals, all subscribers
- * synchronize to the shared 15-minute cycle so refreshes fire together.
+ * periods. Standard dashboard sync subscribers synchronize to the shared
+ * fixed wall-clock schedule (:05, :15, :25, :35, :45, :55).
  */
 export function createVisibilityAwareInterval(
   callback: (forceRefresh?: boolean) => void,
   intervalMs: number,
   idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
 ): () => void {
-  if (intervalMs === SYNC_CYCLE_MS && typeof window !== "undefined") {
+  if ((intervalMs === SYNC_CYCLE_MS || intervalMs === 900_000) && typeof window !== "undefined") {
     const releaseScheduler = retainGlobalSyncScheduler();
     let pendingTrigger = false;
     let pendingForce = false;

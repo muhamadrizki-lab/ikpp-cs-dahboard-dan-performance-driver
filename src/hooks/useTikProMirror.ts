@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { TikProMirrorData } from "../types";
 import { createVisibilityAwareInterval } from "../lib/polling";
-import { getCachedJson, getSyncCycleState, setCachedJson } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, getCachedJson, getSyncCycleState, setCachedJson } from "../lib/clientCache";
 
 const FALLBACK_SNAPSHOT: TikProMirrorData = {
   lastSyncedAt: new Date().toISOString(),
@@ -94,7 +94,7 @@ const FALLBACK_SNAPSHOT: TikProMirrorData = {
   ],
 };
 
-const TIKPRO_CLIENT_CACHE_TTL = 900_000;
+const TIKPRO_CLIENT_CACHE_TTL = SYNC_CYCLE_MS;
 const TIKPRO_CACHE_KEY = "tikpro:mirror:Pancaran Darat";
 const FIREBASE_TOKEN_TTL_MS = 50 * 60 * 1000;
 let tikproClientCache: { timestamp: number; data: TikProMirrorData } | null = null;
@@ -103,11 +103,11 @@ let cachedFirebaseToken: { token: string; timestamp: number } | null = null;
 
 async function fetchTikProServer(force = false): Promise<TikProMirrorData | null> {
   if (!force) {
-    const { cycleStartMs } = getSyncCycleState();
+    const { cacheValidSinceMs } = getSyncCycleState();
     if (
       tikproClientCache &&
       Date.now() - tikproClientCache.timestamp < TIKPRO_CLIENT_CACHE_TTL &&
-      tikproClientCache.timestamp >= cycleStartMs
+      tikproClientCache.timestamp >= cacheValidSinceMs
     ) {
       return tikproClientCache.data;
     }
@@ -315,7 +315,7 @@ export function useTikProMirror() {
 
   useEffect(() => {
     fetchMirrorData();
-    return createVisibilityAwareInterval(() => fetchMirrorData(false), 900_000);
+    return createVisibilityAwareInterval(() => fetchMirrorData(false), SYNC_CYCLE_MS);
   }, [fetchMirrorData]);
 
   return {

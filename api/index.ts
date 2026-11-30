@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import {
+  SERVER_CACHE_MAX_TTL_MS,
   extractRequestParams,
   getDriverPerformanceData,
   getDriversData,
@@ -8,6 +9,8 @@ import {
   getMoboActivityData,
   getMoboSummaryData,
   getSheetHelperData,
+  getWallClockEdgeTtlSeconds,
+  isServerCacheFresh,
   sendJsonResponse
 } from "../server/hseSheets.js";
 import { getPaIkppServerData } from "../server/paIkpp.js";
@@ -36,11 +39,11 @@ import {
 
 let cachedOrdersResult: { timestamp: number; payload: any } | null = null;
 let inFlightOrdersPromise: Promise<any> | null = null;
-const ORDERS_CACHE_TTL = 900000;
+const ORDERS_CACHE_TTL = SERVER_CACHE_MAX_TTL_MS;
 
 let cachedExecutedResult: { timestamp: number; payload: any } | null = null;
 let inFlightExecutedPromise: Promise<any> | null = null;
-const EXECUTED_CACHE_TTL = 900000;
+const EXECUTED_CACHE_TTL = SERVER_CACHE_MAX_TTL_MS;
 
 let cachedSinarmasLookup: { timestamp: number; map: Map<string, { unit: string; driver: string; location: string; eta: string }> } | null = null;
 let inFlightSinarmasLookup: Promise<Map<string, { unit: string; driver: string; location: string; eta: string }>> | null = null;
@@ -70,14 +73,14 @@ function resolveApiPath(req: VercelRequest): string {
 
 async function handleOrdersRoute(req: VercelRequest, res: VercelResponse, params: Record<string, any>) {
   const isRefresh = params.refresh === "true" || params.refresh === true;
-  const edgeTtl = req.method === "GET" && !isRefresh ? 900 : 0;
+  const edgeTtl = req.method === "GET" && !isRefresh ? getWallClockEdgeTtlSeconds() : 0;
 
   try {
     if (req.method === "POST") {
       const sheets = params.sheets;
 
       if (!Array.isArray(sheets) || sheets.length === 0) {
-        if (!isRefresh && cachedOrdersResult && Date.now() - cachedOrdersResult.timestamp < ORDERS_CACHE_TTL) {
+        if (!isRefresh && cachedOrdersResult && isServerCacheFresh(cachedOrdersResult.timestamp, Date.now(), ORDERS_CACHE_TTL)) {
           return sendJsonResponse(res, 200, cachedOrdersResult.payload);
         }
 
@@ -232,7 +235,7 @@ async function handleOrdersRoute(req: VercelRequest, res: VercelResponse, params
     const customUrl = (params.url || "").toString();
     const customName = (params.name || "POOLING SINARMAS").toString();
 
-    if (!isRefresh && !customUrl && cachedOrdersResult && Date.now() - cachedOrdersResult.timestamp < ORDERS_CACHE_TTL) {
+    if (!isRefresh && !customUrl && cachedOrdersResult && isServerCacheFresh(cachedOrdersResult.timestamp, Date.now(), ORDERS_CACHE_TTL)) {
       return sendJsonResponse(res, 200, cachedOrdersResult.payload, edgeTtl);
     }
 
@@ -282,7 +285,7 @@ async function handleOrdersRoute(req: VercelRequest, res: VercelResponse, params
 }
 
 async function getSinarmasLookupCached(forceRefresh = false) {
-  if (!forceRefresh && cachedSinarmasLookup && Date.now() - cachedSinarmasLookup.timestamp < EXECUTED_CACHE_TTL) {
+  if (!forceRefresh && cachedSinarmasLookup && isServerCacheFresh(cachedSinarmasLookup.timestamp, Date.now(), EXECUTED_CACHE_TTL)) {
     return cachedSinarmasLookup.map;
   }
   if (!forceRefresh && inFlightSinarmasLookup) {
@@ -365,10 +368,10 @@ async function getSinarmasLookupCached(forceRefresh = false) {
 
 async function handleExecutedRoute(req: VercelRequest, res: VercelResponse, params: Record<string, any>) {
   const isRefresh = params.refresh === "true" || params.refresh === true;
-  const edgeTtl = req.method === "GET" && !isRefresh ? 900 : 0;
+  const edgeTtl = req.method === "GET" && !isRefresh ? getWallClockEdgeTtlSeconds() : 0;
 
   try {
-    if (!isRefresh && cachedExecutedResult && Date.now() - cachedExecutedResult.timestamp < EXECUTED_CACHE_TTL) {
+    if (!isRefresh && cachedExecutedResult && isServerCacheFresh(cachedExecutedResult.timestamp, Date.now(), EXECUTED_CACHE_TTL)) {
       return sendJsonResponse(res, 200, cachedExecutedResult.payload, edgeTtl);
     }
 
@@ -495,7 +498,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       params.refresh === true ||
       params.forceRefresh === "true" ||
       params.forceRefresh === true;
-    const edgeTtl = isGet && !isRefresh ? 900 : 0;
+    const edgeTtl = isGet && !isRefresh ? getWallClockEdgeTtlSeconds() : 0;
 
     if (routePath === "/api/drivers") {
       const result = await getDriversData(params);
@@ -533,7 +536,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (routePath === "/api/sheets/database") {
-      if (!isRefresh && cachedDatabaseResult && Date.now() - cachedDatabaseResult.timestamp < 900_000) {
+      if (!isRefresh && cachedDatabaseResult && isServerCacheFresh(cachedDatabaseResult.timestamp)) {
         return sendJsonResponse(res, 200, cachedDatabaseResult.payload, edgeTtl);
       }
       if (!isRefresh && inFlightDatabasePromise) {

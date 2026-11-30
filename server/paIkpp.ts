@@ -1,3 +1,5 @@
+import { SERVER_CACHE_MAX_TTL_MS, isServerCacheFresh } from "./hseSheets.js";
+
 export type UnitStatus = "utilized" | "standby" | "downtime" | "" | "-";
 
 export interface FleetUnit {
@@ -253,7 +255,7 @@ interface CacheEntry {
 
 let paIkppCache: CacheEntry | null = null;
 let paIkppInFlight: Promise<CacheEntry> | null = null;
-const CACHE_TTL_MS = 900000; // 15 minutes cache
+const CACHE_TTL_MS = SERVER_CACHE_MAX_TTL_MS; // Aligned to :05/:15/:25/:35/:45/:55 wall-clock slot
 
 async function fetchPaIkppSpreadsheet(): Promise<CacheEntry> {
   const exportUrl = `https://docs.google.com/spreadsheets/d/${PA_IKPP_SPREADSHEET_ID}/export?format=csv&gid=${PA_IKPP_GID}`;
@@ -312,7 +314,7 @@ export async function getPaIkppServerData(
   const now = Date.now();
 
   // Refresh cache if missing, expired, or forceRefresh requested
-  if (!paIkppCache || forceRefresh || now - paIkppCache.timestamp > CACHE_TTL_MS) {
+  if (!paIkppCache || forceRefresh || !isServerCacheFresh(paIkppCache.timestamp, now, CACHE_TTL_MS)) {
     if (forceRefresh) {
       await fetchPaIkppSpreadsheet();
     } else {

@@ -10,7 +10,7 @@ import { dummyOrders } from "../lib/dummy-data";
 import { Order, OrderType, OrderStatus, SheetSource, UserAccount } from "../types";
 import { fetchLiveOrdersClient, fetchExecutedShipmentsClient } from "../lib/fetchOrdersClient";
 import { createVisibilityAwareInterval } from "../lib/polling";
-import { getCachedJson, setCachedJson } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, getCachedJson, setCachedJson } from "../lib/clientCache";
 import { formatJobOrderCode, mapCSStatus } from "../lib/statusMapper";
 import DetailListModal from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
@@ -119,7 +119,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
       } catch (e) {}
     };
     fetchExecuted();
-    const stopPolling = createVisibilityAwareInterval(fetchExecuted, 900_000);
+    const stopPolling = createVisibilityAwareInterval(fetchExecuted, SYNC_CYCLE_MS);
     return () => {
       isMounted = false;
       stopPolling();
@@ -232,7 +232,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
         }
       } else {
         const multiKey = `orders_multi:${JSON.stringify(activeSources.map((s) => ({ id: s.id, url: s.url })))}`;
-        const cachedMulti = !forceRefresh ? getCachedJson<any>(multiKey, 900_000) : null;
+        const cachedMulti = !forceRefresh ? getCachedJson<any>(multiKey, SYNC_CYCLE_MS) : null;
         let json: any = cachedMulti;
         if (!json) {
           const res = await fetch(`/api/sheets/orders${forceRefresh ? "?refresh=true" : ""}`, {
@@ -322,7 +322,7 @@ export default function OrderPage({ initialTypeFilter, onClearInitialFilter, cur
 
     const stopPolling = createVisibilityAwareInterval(() => {
       syncGoogleSheets(false, sheetSourcesRef.current, false);
-    }, 900_000);
+    }, SYNC_CYCLE_MS);
 
     return stopPolling;
   }, []);

@@ -27,7 +27,7 @@ import {
   ChevronRight as ChevronRightIcon
 } from "lucide-react";
 import * as XLSX from "xlsx";
-import { SYNC_CYCLE_TRIGGER_EVENT, fetchJsonCached, setCachedJson } from "../../lib/clientCache";
+import { SYNC_CYCLE_MS, SYNC_CYCLE_TRIGGER_EVENT, fetchJsonCached, setCachedJson } from "../../lib/clientCache";
 
 import {
   ResponsiveContainer,
@@ -353,7 +353,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     setIsLoading(true);
     try {
       const url = `/api/sheets/mobo-summary${forceRefresh ? "?refresh=true" : ""}`;
-      const data = await fetchJsonCached<any>("mobo_summary:compact_v1", url, 900_000, forceRefresh);
+      const data = await fetchJsonCached<any>("mobo_summary:compact_v1", url, SYNC_CYCLE_MS, forceRefresh);
       if (data?.success) {
         const decoded = decodeSummaryBuckets(data);
         if (decoded.length > 0 || Array.isArray(data.items) || data.compactSummary) {
@@ -380,7 +380,7 @@ export default function MoboActivityMonitoring({ mode = "all" }: MoboActivityMon
     try {
       const dateKey = selectedDailyDate || "latest";
       const url = `/api/sheets/mobo-activity?date=${encodeURIComponent(selectedDailyDate)}${forceRefresh ? "&refresh=true" : ""}`;
-      const data = await fetchJsonCached<any>(`mobo_activity:${dateKey}`, url, 900_000, forceRefresh);
+      const data = await fetchJsonCached<any>(`mobo_activity:${dateKey}`, url, SYNC_CYCLE_MS, forceRefresh);
       if (data?.success) {
         if (!selectedDailyDate && data.latestAvailableDate) {
           setCachedJson(`mobo_activity:${data.latestAvailableDate}`, data);

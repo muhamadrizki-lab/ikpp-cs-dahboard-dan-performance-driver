@@ -673,10 +673,24 @@ export function parseSpreadsheetInfo(inputUrlOrId: string, defaultGid = GID_POOL
   return { spreadsheetId, gid };
 }
 
-const SHEET_ENGINE_CACHE_TTL_MS = 900_000;
+const SHEET_ENGINE_CACHE_TTL_MS = 600_000;
 const SHEET_ENGINE_CACHE_MAX = 15;
 const sheetEngineCache = new Map<string, { timestamp: number; data: any }>();
 const sheetEngineInFlight = new Map<string, Promise<any>>();
+
+function getWallClockSlotStartMs(now = Date.now()): number {
+  const d = new Date(now);
+  const slotMinute = Math.floor((d.getUTCMinutes() - 5) / 10) * 10 + 5;
+  return Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    slotMinute,
+    0,
+    0
+  );
+}
 
 let executedMapCache: { timestamp: number; map: Map<string, any> } | null = null;
 let executedMapInFlight: Promise<Map<string, any>> | null = null;
@@ -1044,8 +1058,14 @@ export async function fetchSheetData(source: {
   });
 
   if (!forceRefresh) {
+    const now = Date.now();
+    const slotStartMs = getWallClockSlotStartMs(now);
     const cached = sheetEngineCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < SHEET_ENGINE_CACHE_TTL_MS) {
+    if (
+      cached &&
+      cached.timestamp >= slotStartMs &&
+      now - cached.timestamp < SHEET_ENGINE_CACHE_TTL_MS
+    ) {
       return cached.data;
     }
     const existing = sheetEngineInFlight.get(cacheKey);
@@ -1179,7 +1199,14 @@ export async function fetchSheetData(source: {
 }
 
 export async function getExecutedLookupMap(forceRefresh = false): Promise<Map<string, any>> {
-  if (!forceRefresh && executedMapCache && Date.now() - executedMapCache.timestamp < SHEET_ENGINE_CACHE_TTL_MS) {
+  const now = Date.now();
+  const slotStartMs = getWallClockSlotStartMs(now);
+  if (
+    !forceRefresh &&
+    executedMapCache &&
+    executedMapCache.timestamp >= slotStartMs &&
+    now - executedMapCache.timestamp < SHEET_ENGINE_CACHE_TTL_MS
+  ) {
     return executedMapCache.map;
   }
   if (!forceRefresh && executedMapInFlight) {

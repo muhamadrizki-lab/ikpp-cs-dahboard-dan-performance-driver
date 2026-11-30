@@ -1,4 +1,4 @@
-export const SYNC_CYCLE_MS = 15 * 60 * 1000;
+export const SYNC_CYCLE_MS = 10 * 60 * 1000;
 export const SYNC_CYCLE_UPDATED_EVENT = "p1:sync-cycle-updated";
 export const SYNC_CYCLE_TRIGGER_EVENT = "p1:sync-cycle-trigger";
 
@@ -8,31 +8,66 @@ interface CacheEntry<T> {
 }
 
 interface SyncCycleAnchor {
-  cycleStartMs: number;
+  lastProcessedSlotMs: number;
+  cacheValidSinceMs: number;
   lastSyncAtMs: number;
 }
 
 const STORAGE_PREFIX = "p1_api_cache_v1:";
-const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v1";
+const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v2";
+const LEGACY_SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v1";
 const MAX_STORAGE_BYTES = 1_500_000;
 
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
 let memorySyncAnchor: SyncCycleAnchor | null = null;
 
+/**
+ * Computes fixed wall-clock 10-minute slots ending in :05
+ * (:05, :15, :25, :35, :45, :55 of every hour).
+ * Example: 15:45 -> cycleStartMs = 15:45:00, nextSyncAtMs = 15:55:00.
+ */
+export function getWallClockSyncWindow(now = Date.now()): {
+  cycleStartMs: number;
+  nextSyncAtMs: number;
+  remainingMs: number;
+} {
+  const d = new Date(now);
+  const slotMinute = Math.floor((d.getMinutes() - 5) / 10) * 10 + 5;
+  const cycleStartMs = new Date(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate(),
+    d.getHours(),
+    slotMinute,
+    0,
+    0
+  ).getTime();
+  const nextSyncAtMs = cycleStartMs + SYNC_CYCLE_MS;
+  const remainingMs = Math.max(0, nextSyncAtMs - now);
+  return { cycleStartMs, nextSyncAtMs, remainingMs };
+}
+
 function readSyncAnchor(): SyncCycleAnchor | null {
   if (memorySyncAnchor) return memorySyncAnchor;
   if (typeof window !== "undefined" && window.sessionStorage) {
     try {
+      try {
+        window.sessionStorage.removeItem(LEGACY_SYNC_ANCHOR_KEY);
+      } catch {
+        // Ignore cleanup errors
+      }
       const raw = window.sessionStorage.getItem(SYNC_ANCHOR_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<SyncCycleAnchor>;
         if (
-          typeof parsed.cycleStartMs === "number" &&
+          typeof parsed.lastProcessedSlotMs === "number" &&
+          typeof parsed.cacheValidSinceMs === "number" &&
           typeof parsed.lastSyncAtMs === "number"
         ) {
           memorySyncAnchor = {
-            cycleStartMs: parsed.cycleStartMs,
+            lastProcessedSlotMs: parsed.lastProcessedSlotMs,
+            cacheValidSinceMs: parsed.cacheValidSinceMs,
             lastSyncAtMs: parsed.lastSyncAtMs,
           };
           return memorySyncAnchor;
@@ -59,7 +94,12 @@ function writeSyncAnchor(anchor: SyncCycleAnchor): void {
 function ensureSyncAnchor(now = Date.now()): SyncCycleAnchor {
   const existing = readSyncAnchor();
   if (existing) return existing;
-  const fresh: SyncCycleAnchor = { cycleStartMs: now, lastSyncAtMs: now };
+  const { cycleStartMs } = getWallClockSyncWindow(now);
+  const fresh: SyncCycleAnchor = {
+    lastProcessedSlotMs: cycleStartMs,
+    cacheValidSinceMs: cycleStartMs,
+    lastSyncAtMs: now,
+  };
   writeSyncAnchor(fresh);
   return fresh;
 }
@@ -74,18 +114,24 @@ function dispatchSyncUpdated(anchor: SyncCycleAnchor): void {
 
 export function getSyncCycleState(now = Date.now()): {
   cycleStartMs: number;
+  cacheValidSinceMs: number;
+  lastProcessedSlotMs: number;
   lastSyncAtMs: number;
   nextSyncAtMs: number;
   remainingMs: number;
+  isSlotDue: boolean;
 } {
   const anchor = ensureSyncAnchor(now);
-  const nextSyncAtMs = anchor.cycleStartMs + SYNC_CYCLE_MS;
-  const remainingMs = Math.max(0, nextSyncAtMs - now);
+  const { cycleStartMs, nextSyncAtMs, remainingMs } = getWallClockSyncWindow(now);
+  const cacheValidSinceMs = Math.max(cycleStartMs, anchor.cacheValidSinceMs);
   return {
-    cycleStartMs: anchor.cycleStartMs,
+    cycleStartMs,
+    cacheValidSinceMs,
+    lastProcessedSlotMs: anchor.lastProcessedSlotMs,
     lastSyncAtMs: anchor.lastSyncAtMs,
     nextSyncAtMs,
     remainingMs,
+    isSlotDue: cycleStartMs > anchor.lastProcessedSlotMs,
   };
 }
 
@@ -93,7 +139,12 @@ export function advanceSyncCycle(clearCaches = true, now = Date.now()): SyncCycl
   if (clearCaches) {
     clearCachedJson();
   }
-  const next: SyncCycleAnchor = { cycleStartMs: now, lastSyncAtMs: now };
+  const { cycleStartMs } = getWallClockSyncWindow(now);
+  const next: SyncCycleAnchor = {
+    lastProcessedSlotMs: cycleStartMs,
+    cacheValidSinceMs: Math.max(cycleStartMs, now),
+    lastSyncAtMs: now,
+  };
   writeSyncAnchor(next);
   dispatchSyncUpdated(next);
   return next;
@@ -101,9 +152,18 @@ export function advanceSyncCycle(clearCaches = true, now = Date.now()): SyncCycl
 
 export function touchSyncTimestamp(now = Date.now()): SyncCycleAnchor {
   const existing = readSyncAnchor();
+  const { cycleStartMs } = getWallClockSyncWindow(now);
   const next: SyncCycleAnchor = existing
-    ? { cycleStartMs: existing.cycleStartMs, lastSyncAtMs: now }
-    : { cycleStartMs: now, lastSyncAtMs: now };
+    ? {
+        lastProcessedSlotMs: Math.max(existing.lastProcessedSlotMs, cycleStartMs),
+        cacheValidSinceMs: Math.max(existing.cacheValidSinceMs, cycleStartMs),
+        lastSyncAtMs: now,
+      }
+    : {
+        lastProcessedSlotMs: cycleStartMs,
+        cacheValidSinceMs: cycleStartMs,
+        lastSyncAtMs: now,
+      };
   writeSyncAnchor(next);
   dispatchSyncUpdated(next);
   return next;
@@ -153,10 +213,10 @@ function evictOldestStorageEntries(): void {
 
 export function getCachedJson<T>(key: string, ttlMs: number): T | null {
   const now = Date.now();
-  const cycleStartMs = readSyncAnchor()?.cycleStartMs ?? 0;
+  const { cacheValidSinceMs } = getSyncCycleState(now);
   const isEntryFresh = (ts: number) => {
     if (now - ts >= ttlMs) return false;
-    if (ttlMs >= SYNC_CYCLE_MS && cycleStartMs > 0 && ts < cycleStartMs) return false;
+    if (ttlMs >= SYNC_CYCLE_MS && ts < cacheValidSinceMs) return false;
     return true;
   };
 

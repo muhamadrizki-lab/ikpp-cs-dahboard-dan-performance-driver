@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Database, RefreshCw, FileSpreadsheet } from "lucide-react";
-import { fetchJsonCached } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, fetchJsonCached } from "../lib/clientCache";
 
 export default function DatabasePage() {
   const [data, setData] = useState<any[]>([]);
@@ -12,7 +12,7 @@ export default function DatabasePage() {
     setError(null);
     try {
       const url = `/api/sheets/database${forceRefresh ? "?refresh=true" : ""}`;
-      const json = await fetchJsonCached<any>("sheets_database", url, 900_000, forceRefresh);
+      const json = await fetchJsonCached<any>("sheets_database", url, SYNC_CYCLE_MS, forceRefresh);
       if (json?.success) {
         setData(json.orders || []);
       } else {

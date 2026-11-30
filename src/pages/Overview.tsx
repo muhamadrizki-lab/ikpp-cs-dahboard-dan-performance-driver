@@ -12,6 +12,7 @@ import { Order, UserAccount } from "../types";
 import { fetchLiveOrdersClient, fetchExecutedShipmentsClient } from "../lib/fetchOrdersClient";
 import { fetchPerformancePaIkppData, PaIkppMetrics, PA_IKPP_URL } from "../lib/fetchPerformancePaIkpp";
 import { createVisibilityAwareInterval } from "../lib/polling";
+import { SYNC_CYCLE_MS } from "../lib/clientCache";
 import { mapCSStatus } from "../lib/statusMapper";
 import DetailListModal, { isRepoPdtItem } from "../components/DetailListModal";
 import { deriveFreightTypes } from "../lib/freightTypeLookup";
@@ -60,7 +61,7 @@ export default function Overview({ onNavigate, currentUser }: OverviewProps) {
     };
 
     loadPaIkpp();
-    const stopPolling = createVisibilityAwareInterval(loadPaIkpp, 900_000);
+    const stopPolling = createVisibilityAwareInterval(loadPaIkpp, SYNC_CYCLE_MS);
     return () => {
       active = false;
       stopPolling();
@@ -119,7 +120,7 @@ export default function Overview({ onNavigate, currentUser }: OverviewProps) {
     };
 
     fetchOrders();
-    const stopPolling = createVisibilityAwareInterval(fetchOrders, 900_000);
+    const stopPolling = createVisibilityAwareInterval(fetchOrders, SYNC_CYCLE_MS);
     return () => {
       isMounted = false;
       stopPolling();

@@ -18,7 +18,7 @@ import {
   X,
   Info
 } from "lucide-react";
-import { fetchJsonCached } from "../lib/clientCache";
+import { SYNC_CYCLE_MS, fetchJsonCached } from "../lib/clientCache";
 
 interface MonthlyPerf {
   bulan: string;
@@ -82,7 +82,7 @@ export default function MasterDataPerformanceDriver() {
     setLoading(true);
     try {
       const url = `/api/sheets/master-data/performance-driver${forceRefresh ? "?refresh=true" : ""}`;
-      const json = await fetchJsonCached<any>("master_perf_driver", url, 900_000, forceRefresh);
+      const json = await fetchJsonCached<any>("master_perf_driver", url, SYNC_CYCLE_MS, forceRefresh);
       if (json?.success) {
         setData(json);
       }

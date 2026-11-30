@@ -9,6 +9,7 @@ import { useFirebaseRealtime } from "../hooks/useFirebaseRealtime";
 import { FleetUnit, UnitStatus } from "../types";
 import { fetchAvailabilitySheetUnits, PA_IKPP_URL, CS_SOTO_MASTER_DICTIONARY } from "../lib/fetchPerformancePaIkpp";
 import { createVisibilityAwareInterval } from "../lib/polling";
+import { SYNC_CYCLE_MS } from "../lib/clientCache";
 import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
 export default function AvailabilityPage() {
@@ -135,7 +136,7 @@ export default function AvailabilityPage() {
     if (!selectedDateFilter || loadedDateRef.current !== selectedDateFilter) {
       initialLoad();
     }
-    const stopPolling = createVisibilityAwareInterval(initialLoad, 900_000);
+    const stopPolling = createVisibilityAwareInterval(initialLoad, SYNC_CYCLE_MS);
     return () => {
       active = false;
       stopPolling();

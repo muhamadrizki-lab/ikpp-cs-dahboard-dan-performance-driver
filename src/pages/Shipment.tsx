@@ -11,6 +11,7 @@ import { dummyShipments } from "../lib/dummy-data";
 import { Shipment, TripStatus } from "../types";
 import { fetchExecutedShipmentsClient } from "../lib/fetchOrdersClient";
 import { createVisibilityAwareInterval } from "../lib/polling";
+import { SYNC_CYCLE_MS } from "../lib/clientCache";
 import { mapCSStatus, formatJobOrderCode } from "../lib/statusMapper";
 import { cleanVehiclePlate, cleanDriver } from "../lib/sheetsEngine";
 import DetailListModal from "../components/DetailListModal";
@@ -118,7 +119,7 @@ export default function ShipmentPage() {
     };
 
     fetchShipments();
-    const stopPolling = createVisibilityAwareInterval(fetchShipments, 900_000);
+    const stopPolling = createVisibilityAwareInterval(fetchShipments, SYNC_CYCLE_MS);
     return () => {
       isMounted = false;
       stopPolling();
