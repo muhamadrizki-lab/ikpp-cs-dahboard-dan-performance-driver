@@ -5,7 +5,7 @@ import {
   getSyncCycleState,
 } from "./clientCache";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 let sharedLastActivityAt = Date.now();
 let sharedSchedulerRefs = 0;
 let sharedSchedulerTimer: ReturnType<typeof setInterval> | null = null;
@@ -69,7 +69,7 @@ export function retainGlobalSyncScheduler(): () => void {
  * Visibility- & idle-aware polling helper that avoids firing background API
  * requests while the browser tab is hidden/minimized or inactive for long
  * periods. Standard dashboard sync subscribers synchronize to the shared
- * fixed wall-clock schedule (:05, :15, :25, :35, :45, :55).
+ * fixed wall-clock schedule (:00, :15, :30, :45).
  */
 export function createVisibilityAwareInterval(
   callback: (forceRefresh?: boolean) => void,

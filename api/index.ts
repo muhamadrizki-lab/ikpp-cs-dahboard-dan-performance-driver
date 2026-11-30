@@ -147,7 +147,7 @@ async function handleOrdersRoute(req: VercelRequest, res: VercelResponse, params
 
       if (!isRefresh) {
         const cached = cachedPostOrders.get(cacheKey);
-        if (cached && Date.now() - cached.timestamp < ORDERS_CACHE_TTL) {
+        if (cached && isServerCacheFresh(cached.timestamp, Date.now(), ORDERS_CACHE_TTL)) {
           return sendJsonResponse(res, 200, cached.payload);
         }
         const existingInFlight = inFlightPostOrders.get(cacheKey);

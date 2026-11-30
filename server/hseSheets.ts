@@ -13,11 +13,11 @@ export function setNoCacheHeaders(res: any) {
   }
 }
 
-export const SERVER_CACHE_MAX_TTL_MS = 10 * 60 * 1000;
+export const SERVER_CACHE_MAX_TTL_MS = 15 * 60 * 1000;
 
 export function getWallClockSlotStartMsUtc(now = Date.now()): number {
   const d = new Date(now);
-  const slotMinute = Math.floor((d.getUTCMinutes() - 5) / 10) * 10 + 5;
+  const slotMinute = Math.floor(d.getUTCMinutes() / 15) * 15;
   return Date.UTC(
     d.getUTCFullYear(),
     d.getUTCMonth(),
@@ -41,7 +41,7 @@ export function isServerCacheFresh(
 export function getWallClockEdgeTtlSeconds(now = Date.now()): number {
   const nextSlotMs = getWallClockSlotStartMsUtc(now) + SERVER_CACHE_MAX_TTL_MS;
   const remainingSec = Math.floor((nextSlotMs - now) / 1000);
-  return Math.max(1, Math.min(600, remainingSec));
+  return Math.max(1, Math.min(900, remainingSec));
 }
 
 export function setEdgeCacheHeaders(res: any, edgeCacheSeconds: number) {
