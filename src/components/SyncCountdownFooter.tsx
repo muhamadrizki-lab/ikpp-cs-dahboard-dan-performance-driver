@@ -72,7 +72,7 @@ export default function SyncCountdownFooter({ className = "" }: { className?: st
   return (
     <div className={`w-full flex justify-end pt-3 pb-1 shrink-0 ${className}`}>
       <div
-        title="Auto sync serentak setiap menit :05, :15, :25, :35, :45, :55 (hemat Vercel CPU)"
+        title="Auto sync serentak setiap kelipatan 15 menit (:00, :15, :30, :45) — hemat Vercel CPU"
         className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/90 dark:border-slate-700/80 shadow-xs text-[11px] text-slate-600 dark:text-slate-300"
       >
         <span className="inline-flex items-center gap-1.5 font-semibold">

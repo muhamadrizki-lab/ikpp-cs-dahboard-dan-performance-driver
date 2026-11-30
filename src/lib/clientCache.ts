@@ -1,4 +1,4 @@
-export const SYNC_CYCLE_MS = 10 * 60 * 1000;
+export const SYNC_CYCLE_MS = 15 * 60 * 1000;
 export const SYNC_CYCLE_UPDATED_EVENT = "p1:sync-cycle-updated";
 export const SYNC_CYCLE_TRIGGER_EVENT = "p1:sync-cycle-trigger";
 
@@ -15,8 +15,12 @@ interface SyncCycleAnchor {
 
 const STORAGE_PREFIX = "p1_api_cache_v2:";
 const LEGACY_STORAGE_PREFIX = "p1_api_cache_v1:";
-const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v3";
-const LEGACY_SYNC_ANCHOR_KEYS = ["p1_sync_cycle_anchor_v1", "p1_sync_cycle_anchor_v2"];
+const SYNC_ANCHOR_KEY = "p1_sync_cycle_anchor_v4";
+const LEGACY_SYNC_ANCHOR_KEYS = [
+  "p1_sync_cycle_anchor_v1",
+  "p1_sync_cycle_anchor_v2",
+  "p1_sync_cycle_anchor_v3",
+];
 const MAX_STORAGE_BYTES = 1_500_000;
 
 const memoryCache = new Map<string, CacheEntry<unknown>>();
@@ -69,9 +73,9 @@ function cleanupLegacyStorage(): void {
 }
 
 /**
- * Computes fixed wall-clock 10-minute slots ending in :05
- * (:05, :15, :25, :35, :45, :55 of every hour).
- * Example: 16:13 -> cycleStartMs = 16:05:00, nextSyncAtMs = 16:15:00.
+ * Computes fixed wall-clock 15-minute slots aligned to multiples of 15
+ * (:00, :15, :30, :45 of every hour).
+ * Example: 21:22 -> cycleStartMs = 21:15:00, nextSyncAtMs = 21:30:00.
  */
 export function getWallClockSyncWindow(now = Date.now()): {
   cycleStartMs: number;
@@ -79,7 +83,7 @@ export function getWallClockSyncWindow(now = Date.now()): {
   remainingMs: number;
 } {
   const d = new Date(now);
-  const slotMinute = Math.floor((d.getMinutes() - 5) / 10) * 10 + 5;
+  const slotMinute = Math.floor(d.getMinutes() / 15) * 15;
   const cycleStartMs = new Date(
     d.getFullYear(),
     d.getMonth(),
@@ -145,7 +149,7 @@ function readSyncAnchor(now = Date.now()): SyncCycleAnchor | null {
   if (!parsed) return null;
 
   // On initial page load / browser refresh, align lastProcessedSlotMs to the
-  // active :05/:15/:25/:35/:45/:55 slot so mount/focus never triggers an extra
+  // active :00/:15/:30/:45 slot so mount/focus never triggers an extra
   // sync mid-slot (existing cached data in localStorage for this slot is kept).
   const { cycleStartMs } = getWallClockSyncWindow(now);
   const aligned: SyncCycleAnchor = {
@@ -194,7 +198,7 @@ export function getSyncCycleState(now = Date.now()): {
     cycleStartMs,
     cacheValidSinceMs,
     lastProcessedSlotMs: anchor.lastProcessedSlotMs,
-    // Always lock lastSyncAtMs strictly to the :05/:15/:25/:35/:45/:55 slot
+    // Always lock lastSyncAtMs strictly to the :00/:15/:30/:45 slot
     lastSyncAtMs: cycleStartMs,
     nextSyncAtMs,
     remainingMs,

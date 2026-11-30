@@ -69,7 +69,7 @@ export function retainGlobalSyncScheduler(): () => void {
  * Visibility- & idle-aware polling helper that avoids firing background API
  * requests while the browser tab is hidden/minimized or inactive for long
  * periods. Standard dashboard sync subscribers synchronize to the shared
- * fixed wall-clock schedule (:05, :15, :25, :35, :45, :55).
+ * fixed wall-clock schedule (:00, :15, :30, :45).
  */
 export function createVisibilityAwareInterval(
   callback: (forceRefresh?: boolean) => void,

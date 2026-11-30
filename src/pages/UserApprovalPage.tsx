@@ -15,13 +15,21 @@ import {
   Lock, 
   Filter,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  KeyRound
 } from "lucide-react";
 import { UserAccount, UserStatus, UserRole } from "../types";
-import { getUsers, updateUserStatus, deleteUser, addUserDirect } from "../lib/userStore";
+import {
+  getUsers,
+  updateUserStatus,
+  updateUserPassword,
+  deleteUser,
+  addUserDirect,
+  syncServerUserPassword,
+} from "../lib/userStore";
 import SyncCountdownFooter from "../components/SyncCountdownFooter";
 
-export default function UserApprovalPage() {
+export default function UserApprovalPage({ authToken }: { authToken?: string | null }) {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [filterStatus, setFilterStatus] = useState<"all" | UserStatus>("pending");
   const [searchQuery, setSearchQuery] = useState("");
@@ -29,6 +37,8 @@ export default function UserApprovalPage() {
 
   // Modal states
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [passwordTargetUser, setPasswordTargetUser] = useState<UserAccount | null>(null);
+  const [resetPasswordValue, setResetPasswordValue] = useState("");
   const [toastMessage, setToastMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
   // New User Form State
@@ -36,7 +46,7 @@ export default function UserApprovalPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<UserRole>("Operations Staff");
   const [newDepartment, setNewDepartment] = useState("Operations");
-  const [newPassword, setNewPassword] = useState("12345678");
+  const [newPassword, setNewPassword] = useState("");
   const [newStatus, setNewStatus] = useState<UserStatus>("active");
 
   const loadData = () => {
@@ -80,10 +90,15 @@ export default function UserApprovalPage() {
     }
   };
 
-  const handleAddUserSubmit = (e: React.FormEvent) => {
+  const handleAddUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFullName || !newEmail || !newPassword) {
       showToast("Mohon lengkapi semua bidang yang wajib diisi.", "error");
+      return;
+    }
+
+    if (newPassword.length < 8) {
+      showToast("Password minimal harus 8 karakter.", "error");
       return;
     }
 
@@ -92,27 +107,65 @@ export default function UserApprovalPage() {
       return;
     }
 
-    const newUser: UserAccount = {
-      id: `user-${Date.now()}`,
-      fullName: newFullName.trim(),
-      email: newEmail.trim().toLowerCase(),
-      passwordHash: newPassword,
-      role: newRole,
-      department: newDepartment || newRole,
-      status: newStatus,
-      registeredAt: new Date().toISOString().replace("T", " ").substring(0, 16)
-    };
+    try {
+      const updated = await addUserDirect({
+        id: `user-${Date.now()}`,
+        fullName: newFullName.trim(),
+        email: newEmail.trim().toLowerCase(),
+        password: newPassword,
+        role: newRole,
+        department: newDepartment || newRole,
+        status: newStatus,
+        registeredAt: new Date().toISOString().replace("T", " ").substring(0, 16)
+      });
+      setUsers(updated);
+      setIsAddModalOpen(false);
 
-    const updated = addUserDirect(newUser);
-    setUsers(updated);
-    setIsAddModalOpen(false);
-    
-    // Reset form
-    setNewFullName("");
-    setNewEmail("");
-    setNewPassword("12345678");
+      const createdName = newFullName.trim();
+      const createdEmail = newEmail.trim().toLowerCase();
+      if (newStatus === "active") {
+        await syncServerUserPassword(authToken, {
+          email: createdEmail,
+          password: newPassword,
+          fullName: newFullName.trim(),
+          role: newRole,
+          department: newDepartment || newRole,
+        });
+      }
+      setNewFullName("");
+      setNewEmail("");
+      setNewPassword("");
 
-    showToast(`Akun ${newUser.fullName} (${newUser.email}) berhasil dibuat dengan status '${newUser.status.toUpperCase()}'.`, "success");
+      showToast(`Akun ${createdName} (${createdEmail}) berhasil dibuat dengan status '${newStatus.toUpperCase()}'.`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Gagal membuat akun baru.", "error");
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTargetUser) return;
+    if (resetPasswordValue.length < 8) {
+      showToast("Password minimal harus 8 karakter.", "error");
+      return;
+    }
+    try {
+      const updated = await updateUserPassword(passwordTargetUser.id, resetPasswordValue);
+      await syncServerUserPassword(authToken, {
+        id: passwordTargetUser.id,
+        email: passwordTargetUser.email,
+        password: resetPasswordValue,
+        fullName: passwordTargetUser.fullName,
+        role: passwordTargetUser.role,
+        department: passwordTargetUser.department,
+      });
+      setUsers(updated);
+      showToast(`Password untuk ${passwordTargetUser.email} berhasil diperbarui.`, "success");
+      setPasswordTargetUser(null);
+      setResetPasswordValue("");
+    } catch (err: any) {
+      showToast(err?.message || "Gagal memperbarui password.", "error");
+    }
   };
 
   // Filtered users list
@@ -451,6 +504,17 @@ export default function UserApprovalPage() {
                             )}
 
                             <button
+                              onClick={() => {
+                                setPasswordTargetUser(user);
+                                setResetPasswordValue("");
+                              }}
+                              className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition-colors cursor-pointer"
+                              title="Atur / Ubah Password"
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+
+                            <button
                               onClick={() => handleDelete(user)}
                               className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
                               title="Hapus user"
@@ -544,11 +608,12 @@ export default function UserApprovalPage() {
               <div>
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Password Access</label>
                 <input
-                  type="text"
+                  type="password"
                   required
+                  minLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Password..."
+                  placeholder="Minimal 8 karakter..."
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono font-bold focus:outline-none focus:border-sky-500"
                 />
               </div>
@@ -567,6 +632,60 @@ export default function UserApprovalPage() {
                   className="bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs px-5 py-2 rounded-xl shadow-md cursor-pointer"
                 >
                   Simpan User
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Reset / Set Password */}
+      {passwordTargetUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="font-black text-slate-900 dark:text-white text-base flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-blue-600" />
+                <span>Atur Password User</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPasswordTargetUser(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold text-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                User: <span className="font-bold text-slate-900 dark:text-white">{passwordTargetUser.fullName}</span> ({passwordTargetUser.email})
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Password Baru</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={resetPasswordValue}
+                  onChange={(e) => setResetPasswordValue(e.target.value)}
+                  placeholder="Minimal 8 karakter..."
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono font-bold focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordTargetUser(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs px-5 py-2 rounded-xl shadow-md cursor-pointer"
+                >
+                  Simpan Password
                 </button>
               </div>
             </form>

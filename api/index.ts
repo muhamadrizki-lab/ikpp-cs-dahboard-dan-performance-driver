@@ -23,6 +23,13 @@ import {
   verifyUpstreamMfa
 } from "../server/assetGps.js";
 import {
+  claimInitialAdmin,
+  getPortalAuthStatus,
+  getPortalSession,
+  loginPortalUser,
+  managePortalUserPassword
+} from "../server/portalAuth.js";
+import {
   SPREADSHEET_ID,
   GID_POOLING,
   GID_EXECUTED,
@@ -147,7 +154,7 @@ async function handleOrdersRoute(req: VercelRequest, res: VercelResponse, params
 
       if (!isRefresh) {
         const cached = cachedPostOrders.get(cacheKey);
-        if (cached && Date.now() - cached.timestamp < ORDERS_CACHE_TTL) {
+        if (cached && isServerCacheFresh(cached.timestamp, Date.now(), ORDERS_CACHE_TTL)) {
           return sendJsonResponse(res, 200, cached.payload);
         }
         const existingInFlight = inFlightPostOrders.get(cacheKey);
@@ -634,6 +641,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const forceRefresh = params.refresh === "true" || params.refresh === true;
       const result = await getLiveAssetPositions({ req, res, forceRefresh });
       return sendJsonResponse(res, result.statusCode, result.payload);
+    }
+
+    if (routePath === "/api/auth/status") {
+      const result = getPortalAuthStatus();
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/claim-admin") {
+      const result = claimInitialAdmin(params);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/login") {
+      const result = loginPortalUser(params);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/session") {
+      const result = getPortalSession(req);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/manage-user") {
+      const result = managePortalUserPassword(req, params);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
     }
 
     return sendJsonResponse(res, 404, {
