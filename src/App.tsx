@@ -15,12 +15,15 @@ import LoginPage from "./pages/LoginPage";
 import ModuleSelectionPage from "./pages/ModuleSelectionPage";
 import { UserAccount } from "./types";
 import {
+  clearActivePortalSession,
   fetchCurrentPortalSession,
   getUsers,
   isAuthorizedDashboardUser,
   isCsUser,
   isDigitalSolutionUser,
   logoutPortalAccount,
+  readActivePortalSession,
+  saveActivePortalSession,
 } from "./lib/userStore";
 
 const LEGACY_SESSION_USER_KEY = "pancaran_logged_in_user_v1";
@@ -42,22 +45,47 @@ const VALID_TABS: TabType[] = [
 export { isDigitalSolutionUser, isCsUser, isAuthorizedDashboardUser };
 
 export default function App() {
-  // Current Logged In User Account & Bearer token (held strictly in React memory)
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [sessionSecretConfigured, setSessionSecretConfigured] = useState<boolean>(false);
-  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
+  // Initial synchronous snapshot from reload-safe session (verified asynchronously below)
+  const initialSessionSnapshot = typeof window !== "undefined" ? readActivePortalSession() : null;
+
+  // Current Logged In User Account & Bearer token
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(
+    initialSessionSnapshot?.user || null
+  );
+  const [authToken, setAuthToken] = useState<string | null>(
+    initialSessionSnapshot?.token || null
+  );
+  const [sessionSecretConfigured, setSessionSecretConfigured] = useState<boolean>(
+    Boolean(initialSessionSnapshot?.sessionSecretConfigured)
+  );
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(
+    !initialSessionSnapshot
+  );
 
   // Selected Dashboard Module ('ikpp' | 'hse' | null)
   const [selectedModule, setSelectedModule] = useState<"ikpp" | "hse" | null>(() => {
     if (typeof window === "undefined") return "ikpp";
+    if (initialSessionSnapshot && isCsUser(initialSessionSnapshot.user)) return "ikpp";
     const saved = localStorage.getItem(SESSION_MODULE_KEY);
     if (saved === "hse" || saved === "ikpp") return saved;
+    if (initialSessionSnapshot && isDigitalSolutionUser(initialSessionSnapshot.user)) {
+      const savedView = localStorage.getItem(SESSION_VIEW_KEY);
+      if (savedView === "module_select") return null;
+    }
     return "ikpp";
   });
 
   // Navigation View State ('landing' | 'login' | 'module_select' | 'dashboard')
-  const [view, setView] = useState<"landing" | "login" | "module_select" | "dashboard">("landing");
+  const [view, setView] = useState<"landing" | "login" | "module_select" | "dashboard">(() => {
+    if (typeof window === "undefined" || !initialSessionSnapshot) return "landing";
+    const u = initialSessionSnapshot.user;
+    if (isCsUser(u)) return "dashboard";
+    if (isDigitalSolutionUser(u)) {
+      const savedView = localStorage.getItem(SESSION_VIEW_KEY);
+      return savedView === "module_select" ? "module_select" : "dashboard";
+    }
+    return "dashboard";
+  });
 
   const [initialPortal, setInitialPortal] = useState<"customer" | "internal" | "partner">("internal");
 
@@ -73,7 +101,7 @@ export default function App() {
   // Filter deep-linking state from Overview cards to Order page
   const [initialOrderFilter, setInitialOrderFilter] = useState<string | undefined>(undefined);
 
-  // Restore server-verified HttpOnly session on startup/reload and keep dashboard view
+  // Verify server HttpOnly/Bearer session on startup/reload and keep dashboard view
   useEffect(() => {
     if (typeof window === "undefined") {
       setIsRestoringSession(false);
@@ -87,7 +115,8 @@ export default function App() {
     }
 
     let active = true;
-    fetchCurrentPortalSession()
+    const cachedSession = readActivePortalSession();
+    fetchCurrentPortalSession(cachedSession?.token)
       .then((res) => {
         if (!active) return;
         const restoredUser = res.authenticated && res.user ? res.user : null;
@@ -95,8 +124,12 @@ export default function App() {
           return;
         }
 
+        const effectiveToken = res.token ?? cachedSession?.token ?? null;
+        const hasSecret = Boolean(res.sessionSecretConfigured);
         setCurrentUser(restoredUser);
-        setSessionSecretConfigured(Boolean(res.sessionSecretConfigured));
+        if (effectiveToken) setAuthToken(effectiveToken);
+        setSessionSecretConfigured(hasSecret);
+        saveActivePortalSession(restoredUser, effectiveToken, hasSecret);
 
         const savedView = localStorage.getItem(SESSION_VIEW_KEY);
         const savedMod = localStorage.getItem(SESSION_MODULE_KEY);
@@ -188,6 +221,7 @@ export default function App() {
       setCurrentUser(user);
       setAuthToken(token || null);
       setSessionSecretConfigured(Boolean(hasDurableSessionSecret));
+      saveActivePortalSession(user, token || null, Boolean(hasDurableSessionSecret));
 
       if (isCsUser(user)) {
         // Akun CS: LANGSUNG MASUK DASHBOARD IKPP, TIDAK ADA TAMPILAN PILIH MENU IKPP ATAU HSE!
@@ -256,6 +290,7 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    clearActivePortalSession();
     void logoutPortalAccount();
     setCurrentUser(null);
     setAuthToken(null);

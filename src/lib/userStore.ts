@@ -299,14 +299,129 @@ export async function fetchPortalAuthStatus(): Promise<PortalAuthStatusResponse 
   }
 }
 
-export async function fetchCurrentPortalSession(): Promise<{
+const ACTIVE_SESSION_STORAGE_KEY = "pancaran_active_session_v2";
+const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
+
+export interface PersistedPortalSession {
+  user: UserAccount;
+  token: string | null;
+  sessionSecretConfigured: boolean;
+  expiresAt: number;
+}
+
+export function saveActivePortalSession(
+  user: UserAccount,
+  token?: string | null,
+  sessionSecretConfigured?: boolean
+): void {
+  if (typeof window === "undefined") return;
+  const payload: PersistedPortalSession = {
+    user: sanitizeUserForSession(user),
+    token: typeof token === "string" && token ? token : null,
+    sessionSecretConfigured: Boolean(sessionSecretConfigured),
+    expiresAt: Date.now() + SESSION_DURATION_MS,
+  };
+  const serialized = JSON.stringify(payload);
+  try {
+    localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Ignore storage quota errors
+  }
+  try {
+    sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readActivePortalSession(): PersistedPortalSession | null {
+  if (typeof window === "undefined") return null;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    try {
+      raw = sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  if (!raw) return null;
+
+  try {
+    const parsed = JSON.parse(raw) as PersistedPortalSession;
+    if (
+      !parsed ||
+      !parsed.user ||
+      typeof parsed.expiresAt !== "number" ||
+      Date.now() > parsed.expiresAt
+    ) {
+      clearActivePortalSession();
+      return null;
+    }
+
+    const safeUser = sanitizeUserForSession(parsed.user);
+    if (!isAuthorizedDashboardUser(safeUser)) {
+      clearActivePortalSession();
+      return null;
+    }
+
+    // Ensure account was not deactivated locally by Super Admin
+    const users = getUsers();
+    const match = users.find(
+      (u) => u.email.trim().toLowerCase() === (safeUser.email || "").trim().toLowerCase()
+    );
+    if (match && match.status !== "active") {
+      clearActivePortalSession();
+      return null;
+    }
+
+    return {
+      user: safeUser,
+      token: typeof parsed.token === "string" && parsed.token ? parsed.token : null,
+      sessionSecretConfigured: Boolean(parsed.sessionSecretConfigured),
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    clearActivePortalSession();
+    return null;
+  }
+}
+
+export function clearActivePortalSession(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function fetchCurrentPortalSession(tokenOverride?: string | null): Promise<{
   authenticated: boolean;
   user?: UserAccount;
+  token?: string | null;
   sessionSecretConfigured?: boolean;
 }> {
+  const stored = readActivePortalSession();
+  const bearerToken = tokenOverride || stored?.token || null;
+
   try {
+    const headers: Record<string, string> = {};
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
     const res = await fetch("/api/auth/session", {
-      credentials: "same-origin",
+      credentials: "include",
+      headers,
       cache: "no-store",
     });
     if (!res.ok) {
@@ -321,6 +436,7 @@ export async function fetchCurrentPortalSession(): Promise<{
     return {
       authenticated: true,
       user: safeUser,
+      token: bearerToken,
       sessionSecretConfigured: Boolean(json.sessionSecretConfigured),
     };
   } catch {
@@ -329,10 +445,11 @@ export async function fetchCurrentPortalSession(): Promise<{
 }
 
 export async function logoutPortalAccount(): Promise<void> {
+  clearActivePortalSession();
   try {
     await fetch("/api/auth/logout", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       headers: {
         "X-Requested-With": "XMLHttpRequest",
       },
@@ -361,7 +478,7 @@ export async function claimInitialAdminAccount(data: {
   try {
     const res = await fetch("/api/auth/claim-admin", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
@@ -438,7 +555,7 @@ export async function syncServerUserPassword(
     }
     const res = await fetch("/api/auth/manage-user", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       headers,
       cache: "no-store",
       body: JSON.stringify(data),
@@ -491,7 +608,7 @@ export async function authenticateUser(
   try {
     const res = await fetch("/api/auth/login", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
