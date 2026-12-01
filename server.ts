@@ -17,12 +17,13 @@ import {
   sendJsonResponse
 } from "./server/hseSheets.ts";
 import {
-  disconnectUpstreamSession,
-  getAssetGpsStatus,
-  getLiveAssetPositions,
-  loginUpstreamAccount,
-  verifyUpstreamMfa
-} from "./server/assetGps.ts";
+  claimInitialAdmin,
+  getPortalAuthStatus,
+  getPortalSession,
+  loginPortalUser,
+  logoutPortalSession,
+  managePortalUserPassword,
+} from "./server/portalAuth.ts";
 
 const SPREADSHEET_ID = "1pavvP7EtzMvHiIhCP5X_aoTVP5nLkV03Vw_IV0iQkxU";
 const GID = "1444994189";
@@ -1543,69 +1544,50 @@ function enrichAndDeduplicateOrders(rawOrders: any[], executedMap: Map<string, a
     return sendJsonResponse(res, result.statusCode, result.payload, edgeTtl);
   });
 
-  // 4. Pancaran Asset Live GPS Portal Integration endpoints
-  app.get("/api/asset-gps/status", (req, res) => {
-    const result = getAssetGpsStatus(req);
-    return sendJsonResponse(res, result.statusCode, result.payload);
+  // 4. Pancaran Asset Live GPS Portal Integration endpoints (Disabled - Dummy Mode)
+  app.all("/api/asset-gps/*", (_req, res) => {
+    return sendJsonResponse(res, 200, {
+      success: false,
+      disabled: true,
+      mode: "dummy",
+      message: "Koneksi ke portal GPS dinonaktifkan (Mode Dummy Statis untuk hemat limit).",
+      units: [],
+    });
   });
 
-  app.post("/api/asset-gps/connect", async (req, res) => {
-    try {
-      const body = req.body || {};
-      const result = await loginUpstreamAccount({
-        email: typeof body.email === "string" ? body.email : undefined,
-        password: typeof body.password === "string" ? body.password : undefined,
-        totpSecret: typeof body.totpSecret === "string" ? body.totpSecret : undefined,
-        cookie: typeof body.cookie === "string" ? body.cookie : undefined,
-        req,
-        res,
-      });
-      return sendJsonResponse(res, result.statusCode, result.payload);
-    } catch (error: any) {
-      return sendJsonResponse(res, 500, {
-        success: false,
-        message: error?.message || "Gagal menghubungkan ke portal GPS",
-      });
-    }
+  // 5. Portal Authentication endpoints
+  app.get("/api/auth/status", (_req, res) => {
+    const result = getPortalAuthStatus();
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 
-  app.post("/api/asset-gps/verify-mfa", async (req, res) => {
-    try {
-      const body = req.body || {};
-      const result = await verifyUpstreamMfa({
-        mfaToken: String(body.mfaToken || ""),
-        code: String(body.code || ""),
-        req,
-        res,
-      });
-      return sendJsonResponse(res, result.statusCode, result.payload);
-    } catch (error: any) {
-      return sendJsonResponse(res, 500, {
-        success: false,
-        message: error?.message || "Gagal memverifikasi kode OTP",
-      });
-    }
+  app.get("/api/auth/session", (req, res) => {
+    const result = getPortalSession(req);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 
-  app.post("/api/asset-gps/disconnect", (req, res) => {
-    const result = disconnectUpstreamSession(req, res);
-    return sendJsonResponse(res, result.statusCode, result.payload);
+  app.post("/api/auth/login", async (req, res) => {
+    const params = await extractRequestParams(req);
+    const result = loginPortalUser(params, req, res);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 
-  app.get("/api/asset-gps/positions", async (req, res) => {
-    try {
-      const forceRefresh = req.query.refresh === "true";
-      const result = await getLiveAssetPositions({ req, res, forceRefresh });
-      return sendJsonResponse(res, result.statusCode, result.payload);
-    } catch (error: any) {
-      return sendJsonResponse(res, 500, {
-        success: false,
-        message: error?.message || "Gagal memuat posisi GPS live",
-      });
-    }
+  app.post("/api/auth/logout", (req, res) => {
+    const result = logoutPortalSession(req, res);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
   });
 
+  app.post("/api/auth/claim-admin", async (req, res) => {
+    const params = await extractRequestParams(req);
+    const result = claimInitialAdmin(params, req, res);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
+  });
 
+  app.post("/api/auth/manage-user", async (req, res) => {
+    const params = await extractRequestParams(req);
+    const result = managePortalUserPassword(req, params);
+    return sendJsonResponse(res, result.statusCode, result.payload, 0);
+  });
 
   // Google Search Console Site Verification route
   app.get(["/googleaf84f6e2d0d1ea6b.html", "/googleaf84f6e2d0d1ea6b"], (req, res) => {

@@ -16,12 +16,13 @@ import {
 import { getPaIkppServerData } from "../server/paIkpp.js";
 import { getTikProMirrorData } from "../server/tikpro.js";
 import {
-  disconnectUpstreamSession,
-  getAssetGpsStatus,
-  getLiveAssetPositions,
-  loginUpstreamAccount,
-  verifyUpstreamMfa
-} from "../server/assetGps.js";
+  claimInitialAdmin,
+  getPortalAuthStatus,
+  getPortalSession,
+  loginPortalUser,
+  logoutPortalSession,
+  managePortalUserPassword,
+} from "../server/portalAuth.js";
 import {
   SPREADSHEET_ID,
   GID_POOLING,
@@ -598,42 +599,62 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return sendJsonResponse(res, 200, { success: true, data }, edgeTtl);
     }
 
-    if (routePath === "/api/asset-gps/status") {
-      const result = getAssetGpsStatus(req);
-      return sendJsonResponse(res, result.statusCode, result.payload);
+    if (routePath === "/api/auth/status") {
+      if (!isGet) {
+        return sendJsonResponse(res, 405, { success: false, message: "Method not allowed" });
+      }
+      const result = getPortalAuthStatus();
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
     }
 
-    if (routePath === "/api/asset-gps/connect") {
-      const result = await loginUpstreamAccount({
-        email: typeof params.email === "string" ? params.email : undefined,
-        password: typeof params.password === "string" ? params.password : undefined,
-        totpSecret: typeof params.totpSecret === "string" ? params.totpSecret : undefined,
-        cookie: typeof params.cookie === "string" ? params.cookie : undefined,
-        req,
-        res,
+    if (routePath === "/api/auth/session") {
+      if (!isGet) {
+        return sendJsonResponse(res, 405, { success: false, message: "Method not allowed" });
+      }
+      const result = getPortalSession(req);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/login") {
+      if ((req?.method || "GET").toUpperCase() !== "POST") {
+        return sendJsonResponse(res, 405, { success: false, message: "Method not allowed" });
+      }
+      const result = loginPortalUser(params, req, res);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/logout") {
+      if ((req?.method || "GET").toUpperCase() !== "POST") {
+        return sendJsonResponse(res, 405, { success: false, message: "Method not allowed" });
+      }
+      const result = logoutPortalSession(req, res);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/claim-admin") {
+      if ((req?.method || "GET").toUpperCase() !== "POST") {
+        return sendJsonResponse(res, 405, { success: false, message: "Method not allowed" });
+      }
+      const result = claimInitialAdmin(params, req, res);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath === "/api/auth/manage-user") {
+      if ((req?.method || "GET").toUpperCase() !== "POST") {
+        return sendJsonResponse(res, 405, { success: false, message: "Method not allowed" });
+      }
+      const result = managePortalUserPassword(req, params);
+      return sendJsonResponse(res, result.statusCode, result.payload, 0);
+    }
+
+    if (routePath.startsWith("/api/asset-gps/")) {
+      return sendJsonResponse(res, 200, {
+        success: false,
+        disabled: true,
+        mode: "dummy",
+        message: "Koneksi ke portal GPS dinonaktifkan (Mode Dummy Statis untuk hemat limit).",
+        units: [],
       });
-      return sendJsonResponse(res, result.statusCode, result.payload);
-    }
-
-    if (routePath === "/api/asset-gps/verify-mfa") {
-      const result = await verifyUpstreamMfa({
-        mfaToken: String(params.mfaToken || ""),
-        code: String(params.code || ""),
-        req,
-        res,
-      });
-      return sendJsonResponse(res, result.statusCode, result.payload);
-    }
-
-    if (routePath === "/api/asset-gps/disconnect") {
-      const result = disconnectUpstreamSession(req, res);
-      return sendJsonResponse(res, result.statusCode, result.payload);
-    }
-
-    if (routePath === "/api/asset-gps/positions") {
-      const forceRefresh = params.refresh === "true" || params.refresh === true;
-      const result = await getLiveAssetPositions({ req, res, forceRefresh });
-      return sendJsonResponse(res, result.statusCode, result.payload);
     }
 
     return sendJsonResponse(res, 404, {

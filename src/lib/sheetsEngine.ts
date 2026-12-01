@@ -673,14 +673,14 @@ export function parseSpreadsheetInfo(inputUrlOrId: string, defaultGid = GID_POOL
   return { spreadsheetId, gid };
 }
 
-const SHEET_ENGINE_CACHE_TTL_MS = 600_000;
+const SHEET_ENGINE_CACHE_TTL_MS = 900_000;
 const SHEET_ENGINE_CACHE_MAX = 15;
 const sheetEngineCache = new Map<string, { timestamp: number; data: any }>();
 const sheetEngineInFlight = new Map<string, Promise<any>>();
 
 function getWallClockSlotStartMs(now = Date.now()): number {
   const d = new Date(now);
-  const slotMinute = Math.floor((d.getUTCMinutes() - 5) / 10) * 10 + 5;
+  const slotMinute = Math.floor(d.getUTCMinutes() / 15) * 15;
   return Date.UTC(
     d.getUTCFullYear(),
     d.getUTCMonth(),
