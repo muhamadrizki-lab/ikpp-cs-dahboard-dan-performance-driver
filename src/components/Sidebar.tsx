@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { LayoutDashboard, ClipboardList, Truck, Package, ChevronLeft, ShieldCheck, LogOut, UserCheck, Shield, User, Database, LayoutGrid, Headset, FileSpreadsheet, ChevronDown, ChevronRight, Activity, Users } from "lucide-react";
+import { LayoutDashboard, ClipboardList, Truck, Package, ChevronLeft, ShieldCheck, LogOut, UserCheck, Shield, User, Database, LayoutGrid, Headset, FileSpreadsheet, ChevronDown, ChevronRight, Activity, Users, Gauge } from "lucide-react";
 import PANCARAN_LOGO_DATA_URL from "../assets/logo";
 import { UserAccount } from "../types";
 import { getUsers, isCsUser } from "../lib/userStore";
@@ -13,7 +13,8 @@ export type TabType =
   | "availability"
   | "shipment"
   | "user_approval"
-  | "master_lookup";
+  | "master_lookup"
+  | "vercel_limit";
 
 interface SidebarProps {
   activeTab: TabType;
@@ -40,7 +41,7 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, onClose, onGo
     { id: "logistik_pro", label: "Dashboard Logistik Pro IKK", icon: ShieldCheck },
   ] as const;
 
-  // Add Master Lookup for Digital Solution & CS, and User Approval for Super Admin
+  // Add Master Lookup for Digital Solution & CS, and User Approval & Vercel Limit for Super Admin / Digital Solution
   const menuItems = [
     ...baseMenuItems,
     ...(canAccessMasterLookup ? [
@@ -56,6 +57,11 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, onClose, onGo
         label: "Aktivasi & Approval User",
         icon: UserCheck,
         badge: pendingCount > 0 ? `${pendingCount} Pending` : undefined
+      },
+      {
+        id: "vercel_limit" as const,
+        label: "Vercel Review Limit",
+        icon: Gauge
       }
     ] : [])
   ];

@@ -7,6 +7,7 @@ import AvailabilityPage from "./pages/Availability";
 import ShipmentPage from "./pages/Shipment";
 import UserApprovalPage from "./pages/UserApprovalPage";
 import MasterLookupPage from "./pages/MasterLookupPage";
+import VercelLimitMonitorPage from "./pages/VercelLimitMonitorPage";
 
 import HseDashboardPage from "./pages/HseDashboardPage";
 import TikProLiveDashboard from "./components/TikProLiveDashboard";
@@ -40,6 +41,7 @@ const VALID_TABS: TabType[] = [
   "shipment",
   "user_approval",
   "master_lookup",
+  "vercel_limit",
 ];
 
 export { isDigitalSolutionUser, isCsUser, isAuthorizedDashboardUser };
@@ -404,6 +406,10 @@ export default function App() {
       title: "Master Lookup - Commercial Route Pivot",
       subtitle: "Pivot Table Analisis Commercial Route & Freight Type 2 (Sinkronisasi Antar Dashboard)"
     },
+    vercel_limit: {
+      title: "Vercel Review Limit & Usage Monitor",
+      subtitle: "Digital Solution Governance - Pantau Kuota Fast Origin Transfer & Fluid Active CPU"
+    },
 
   }[activeTab];
 
@@ -475,6 +481,14 @@ export default function App() {
           {activeTab === "master_lookup" && (
             (isDigitalSolutionUser(currentUser) || isCsUser(currentUser) || !!currentUser) ? (
               <MasterLookupPage currentUser={currentUser} />
+            ) : (
+              <Overview onNavigate={handleNavigate} />
+            )
+          )}
+
+          {activeTab === "vercel_limit" && (
+            isDigitalSolutionUser(currentUser) ? (
+              <VercelLimitMonitorPage currentUser={currentUser} />
             ) : (
               <Overview onNavigate={handleNavigate} />
             )

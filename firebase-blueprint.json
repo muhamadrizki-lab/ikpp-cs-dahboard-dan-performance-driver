@@ -1,0 +1,44 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Internal and customer portal user accounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 256 },
+        "fullName": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "maxLength": 64 },
+        "department": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "pending", "inactive"] },
+        "registeredAt": { "type": "string", "maxLength": 64 },
+        "lastLoginAt": { "type": "string", "maxLength": 64 },
+        "passwordHash": { "type": "string", "maxLength": 256 }
+      },
+      "required": ["id", "email", "fullName", "role", "status"]
+    },
+    "DataCache": {
+      "title": "Data Cache Record",
+      "description": "Cached Google Sheets and external data payload to save Vercel bandwidth",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "key": { "type": "string", "maxLength": 256 },
+        "payload": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "key", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserAccount",
+      "description": "Stores user accounts and profile data"
+    },
+    "/app_cache/{cacheId}": {
+      "schema": "DataCache",
+      "description": "Stores cached spreadsheet payloads to minimize Vercel bandwidth"
+    }
+  }
+}

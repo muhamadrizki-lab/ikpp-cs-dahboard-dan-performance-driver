@@ -1,4 +1,5 @@
 import { UserAccount, UserRole, UserStatus } from "../types";
+import { syncUserToFirestore } from "./firebaseStore";
 
 const STORAGE_KEY = "pancaran_users_db_v2";
 const LEGACY_STORAGE_KEY = "pancaran_users_db_v1";
@@ -223,6 +224,9 @@ export function saveUsers(users: UserAccount[]): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(users));
+    for (const u of users) {
+      void syncUserToFirestore(u);
+    }
   } catch (err) {
     console.error("Error saving users DB:", err);
   }
