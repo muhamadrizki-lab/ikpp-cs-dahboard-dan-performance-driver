@@ -263,24 +263,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                 </p>
               </div>
 
-              {/* First-Run Setup Notice in Customer Portal */}
-              {authStatus?.needsFirstRunSetup && !isClaimAdminView && (
-                <div className="mb-4 p-3 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-start justify-between gap-2 text-indigo-900">
-                  <div className="flex items-start gap-2 text-[11px] font-semibold leading-snug">
-                    <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                    <span>
-                      Akun server CS &amp; Digital Solution belum diaktifkan. Atur password awal sekali.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openFirstRunSetup}
-                    className="shrink-0 px-2.5 py-1 rounded-lg bg-[#008CA8] hover:bg-[#007790] text-white text-[10px] font-bold cursor-pointer"
-                  >
-                    Setup Awal
-                  </button>
-                </div>
-              )}
+
 
               {/* Error Message Box */}
               {errorMessage && (
@@ -289,15 +272,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                     <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                     <div>{errorMessage}</div>
                   </div>
-                  {showSetupCta && !isClaimAdminView && (
-                    <button
-                      type="button"
-                      onClick={openFirstRunSetup}
-                      className="w-full py-1.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer transition-colors"
-                    >
-                      Atur Password Awal Akun CS &amp; Digital Solution
-                    </button>
-                  )}
+
                 </div>
               )}
 
@@ -498,24 +473,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                 </div>
               </div>
 
-              {/* First-Run Admin Setup Notice (only when server env password is not yet configured) */}
-              {authStatus?.needsFirstRunSetup && !isClaimAdminView && !isRegisterView && (
-                <div className="mb-4 p-3 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-start justify-between gap-2 text-indigo-900">
-                  <div className="flex items-start gap-2 text-[11px] font-semibold leading-snug">
-                    <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                    <span>
-                      Akun Digital Solution &amp; CS server belum diaktifkan. Atur password awal sekali.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openFirstRunSetup}
-                    className="shrink-0 px-2.5 py-1 rounded-lg bg-[#5438FF] hover:bg-[#4326f0] text-white text-[10px] font-bold cursor-pointer"
-                  >
-                    Setup Awal
-                  </button>
-                </div>
-              )}
+
 
               {/* Error Message Box */}
               {errorMessage && (
@@ -526,15 +484,7 @@ export default function LoginPage({ initialPortal = "customer", onBackToHome, on
                       {errorMessage}
                     </div>
                   </div>
-                  {showSetupCta && !isClaimAdminView && (
-                    <button
-                      type="button"
-                      onClick={openFirstRunSetup}
-                      className="w-full py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer transition-colors"
-                    >
-                      Atur Password Awal Digital Solution &amp; CS
-                    </button>
-                  )}
+
                 </div>
               )}
 

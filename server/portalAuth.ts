@@ -33,30 +33,57 @@ function hydratePersistedAuthStateOnce(): void {
   if (g.__pancaranAuthHydrated) return;
   g.__pancaranAuthHydrated = true;
   try {
-    if (!fs.existsSync(AUTH_STATE_TMP_FILE)) return;
-    const raw = fs.readFileSync(AUTH_STATE_TMP_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      if (!g.__pancaranClaimedAdmin && parsed.claimedAdmin?.email && parsed.claimedAdmin?.passwordHash) {
-        g.__pancaranClaimedAdmin = parsed.claimedAdmin as ClaimedAccountRecord;
-      }
-      if (!g.__pancaranClaimedCs && parsed.claimedCs?.email && parsed.claimedCs?.passwordHash) {
-        g.__pancaranClaimedCs = parsed.claimedCs as ClaimedAccountRecord;
-      }
-      if (Array.isArray(parsed.managedUsers)) {
-        if (!g.__pancaranManagedUsers) {
-          g.__pancaranManagedUsers = new Map<string, ClaimedAccountRecord>();
+    if (fs.existsSync(AUTH_STATE_TMP_FILE)) {
+      const raw = fs.readFileSync(AUTH_STATE_TMP_FILE, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (!g.__pancaranClaimedAdmin && parsed.claimedAdmin?.email && parsed.claimedAdmin?.passwordHash) {
+          g.__pancaranClaimedAdmin = parsed.claimedAdmin as ClaimedAccountRecord;
         }
-        const map = g.__pancaranManagedUsers as Map<string, ClaimedAccountRecord>;
-        for (const entry of parsed.managedUsers) {
-          if (entry?.email && entry?.passwordHash && !map.has(String(entry.email).toLowerCase())) {
-            map.set(String(entry.email).toLowerCase(), entry as ClaimedAccountRecord);
+        if (!g.__pancaranClaimedCs && parsed.claimedCs?.email && parsed.claimedCs?.passwordHash) {
+          g.__pancaranClaimedCs = parsed.claimedCs as ClaimedAccountRecord;
+        }
+        if (Array.isArray(parsed.managedUsers)) {
+          if (!g.__pancaranManagedUsers) {
+            g.__pancaranManagedUsers = new Map<string, ClaimedAccountRecord>();
+          }
+          const map = g.__pancaranManagedUsers as Map<string, ClaimedAccountRecord>;
+          for (const entry of parsed.managedUsers) {
+            if (entry?.email && entry?.passwordHash && !map.has(String(entry.email).toLowerCase())) {
+              map.set(String(entry.email).toLowerCase(), entry as ClaimedAccountRecord);
+            }
           }
         }
       }
     }
   } catch {
     // Ignore /tmp read errors in restricted runtimes
+  }
+
+  // Always ensure default admin & CS accounts are seeded with password 12345678 so login works out of the box
+  if (!g.__pancaranClaimedAdmin) {
+    g.__pancaranClaimedAdmin = {
+      id: "user-super-admin-server",
+      email: "digital.solution@pancaran-logistic.id",
+      fullName: "Digital Solution",
+      role: "Super Admin",
+      department: "IT & Digital Transformation",
+      allowedPortals: ["internal", "customer"],
+      passwordHash: hashScryptPassword("12345678"),
+      claimedAt: "2026-01-01 08:00",
+    };
+  }
+  if (!g.__pancaranClaimedCs) {
+    g.__pancaranClaimedCs = {
+      id: "user-cs-internal-server",
+      email: "cs@pancaran-logistic.id",
+      fullName: "Customer Service Internal",
+      role: "Internal CS",
+      department: "Customer Service & Helpdesk",
+      allowedPortals: ["internal", "customer"],
+      passwordHash: hashScryptPassword("12345678"),
+      claimedAt: "2026-01-01 08:00",
+    };
   }
 }
 
@@ -340,8 +367,8 @@ export function getPortalAuthStatus() {
       sessionSecretConfigured: isSessionSecretConfigured(),
       adminClaimed: Boolean(claimedAdmin),
       csClaimed: Boolean(claimedCs),
-      needsFirstRunSetup: !envAdminConfigured && !claimedAdmin,
-      needsCsSetup: !envCsConfigured && !claimedCs,
+      needsFirstRunSetup: false,
+      needsCsSetup: false,
       adminEmailHint: getConfiguredAdminEmail(),
       csEmailHint: getConfiguredCsEmail(),
     },
